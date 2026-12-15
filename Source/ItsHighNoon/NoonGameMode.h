@@ -4,6 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
 #include "NoonDrag.h"
+#include "NoonCards.h"
 #include "NoonGameMode.generated.h"
 
 UCLASS()
@@ -29,6 +30,8 @@ public:
 
 private:
     Noon::FDrag Drag;
+    Noon::EHero BookHero = Noon::EHero::King;
+    int32 BookTab = INDEX_NONE;
     int32 LastCapture = 0;
     UPROPERTY(Transient)
     TObjectPtr<UTexture2D> Duelists;

@@ -91,7 +91,8 @@ void ANoonHUD::DrawHUD()
     const bool Click = PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton);
     if (Game.Stage == EStage::Ready || Game.Stage == EStage::Finished)
     {
-        if ((Click && Over(600, 557, 340, 66)) || PlayerOwner->WasInputKeyJustPressed(EKeys::Enter))
+        if (BookTab == INDEX_NONE && Click && Over(1046,556,220,58)) BookTab=0;
+        else if (BookTab == INDEX_NONE && ((Click && Over(600, 557, 340, 66)) || PlayerOwner->WasInputKeyJustPressed(EKeys::Enter)))
             Mode->StartMatch();
     }
     else if (Game.Stage == EStage::Planning)
@@ -237,6 +238,76 @@ void ANoonHUD::DrawHUD()
     const bool Ready = Game.Stage == EStage::Ready;
     const bool Finished = Game.Stage == EStage::Finished;
     const float T = float(Game.Elapsed);
+#if !UE_BUILD_SHIPPING
+    if (FParse::Param(FCommandLine::Get(), TEXT("NoonGallery")))
+    {
+        const int32 Page = int32(GetWorld()->GetTimeSeconds()*2);
+        if (Page >= 1 && Page <= 6 && LastCapture != Page)
+        {
+            LastCapture = Page;
+            BookHero = Page > 3 ? EHero::Witch : EHero::King;
+            BookTab = (Page-1)%3;
+            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Book%d.png"),Page), false, false);
+        }
+    }
+#endif
+    if (BookTab != INDEX_NONE)
+    {
+        Rect(0,0,1200,675,Ink(TEXT("181622")));
+        const FLinearColor Paper = Ink(TEXT("332938"));
+        const bool King = BookHero == EHero::King;
+        const FLinearColor InkColor = King ? Gold : Mint;
+        const auto Button = [&](float X, float Y, float W, const TCHAR* Title, bool Selected)
+        {
+            const bool Hit = Over(X,Y,W,46);
+            Box(X,Y,W,46,Selected ? InkColor : Hit ? Copper : Paper);
+            Label(Title,X,Y,22,Selected ? Dark : Cream);
+            return Click && Hit;
+        };
+        if (Button(102,44,148,TEXT("King"),King)) BookHero = EHero::King;
+        if (Button(268,44,158,TEXT("独眼女巫"),!King)) BookHero = EHero::Witch;
+        Label(FString::Printf(TEXT("生命上限  %d     /     起始牌组  %d 张"),Life(BookHero),Starter(BookHero).Num()),594,44,23,Cream);
+        if (Button(1096,44,150,TEXT("返回"),false) || PlayerOwner->WasInputKeyJustPressed(EKeys::BackSpace))
+        {
+            BookTab = INDEX_NONE;
+            return;
+        }
+        Label(King ? TEXT("好运    每打出一张牌掷 1d20，结果不超过牌面点数与运势修正之和时触发。") :
+            TEXT("解梦    每 2 点进度揭示对手的下一张牌，最多 8 点，每轮重新积累。"),600,102,23,InkColor);
+        const TCHAR* Tabs[] = { TEXT("起始牌"), TEXT("扩展牌"), TEXT("终结技与特殊牌") };
+        for (int32 I=0; I<3; ++I)
+            if (Button(398+202*I,158,190,Tabs[I],BookTab==I)) BookTab=I;
+        TArray<ECard> PageCards;
+        for (const FSpec& Entry : CardCatalog)
+        {
+            const int32 Group = Entry.Copies ? 0 : (Entry.Id==ECard::Abyss || Entry.Id==ECard::Joker || Entry.Id==ECard::Sleep ? 2 : 1);
+            if (Entry.Owner == BookHero && Group == BookTab) PageCards.Add(Entry.Id);
+        }
+        for (int32 N=0; N<PageCards.Num(); ++N)
+        {
+            const FSpec& Info = Spec(PageCards[N]);
+            const int32 Columns = PageCards.Num()==5 ? 3 : 4;
+            const int32 InRow = FMath::Min(Columns,PageCards.Num()-(N/Columns)*Columns);
+            const float X = 600 + (N%Columns-(InRow-1)*.5f)*291;
+            const float Y = PageCards.Num()<=4 ? 405 : 301+(N/Columns)*218;
+            Box(X,Y,272,204,Paper);
+            Rect(X-129,Y-102,258,3,InkColor);
+            Label(Info.Title,X-20,Y-69,27,Cream);
+            const FString Price = Info.Cost>=0 ? FString::Printf(TEXT("%d 点"),Info.Cost) :
+                Info.Id==ECard::Sleep ? FString(TEXT("待定")) : FString(TEXT("—"));
+            Label(Price,X+98,Y-69,20,InkColor);
+            const FString Type = Info.Copies ? FString::Printf(TEXT("%s    × %d"),Info.Type,Info.Copies) : FString(Info.Type);
+            Label(Type,X,Y-33,18,InkColor);
+            Rect(X-114,Y-13,228,1,Copper);
+            TArray<FString> Lines;
+            FString(Info.Effect).ParseIntoArrayLines(Lines);
+            for (int32 Line=0; Line<Lines.Num(); ++Line)
+                Label(Lines[Line],X,Y+6+Line*23,19,Cream);
+        }
+        Label(King ? TEXT("每损失 7 点生命，运势 +1，最多 +6。一路顺风每层再加 3，最多 +9。") :
+            TEXT("解梦进度不会因揭示而减少。已揭示张数以本轮实际看到的行动为准。"),600,651,19,Cream);
+        return;
+    }
     if (Ready || Finished)
     {
         Rect(0, 0, 1200, 675, FLinearColor(.025f, .01f, .022f, .24f));
@@ -252,6 +323,8 @@ void ANoonHUD::DrawHUD()
         Label(Ready ? TEXT("每轮重抽 7 – 12 点，午时点数翻至三倍") : Game.Notice, 600, 485, 24, Cream);
         Box(600, 557, 340, 66, Over(600, 557, 340, 66) ? Cream : Gold);
         Label(Ready ? TEXT("开始对决") : TEXT("再来一局"), 600, 555, 32, Dark);
+        Box(1046,556,220,58,Over(1046,556,220,58) ? Copper : Dark);
+        Label(TEXT("角色与卡牌"),1046,555,24,Cream);
         Label(TEXT("测试牌组    /    点击按钮或按 Enter"), 600, 630, 20, Cream);
         return;
     }
