@@ -29,4 +29,6 @@ public:
 
 private:
     int32 LastCapture = 0;
+    UPROPERTY(Transient)
+    TObjectPtr<UTexture2D> Duelists;
 };

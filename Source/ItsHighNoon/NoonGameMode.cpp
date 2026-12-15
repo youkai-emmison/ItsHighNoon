@@ -1,5 +1,8 @@
 #include "NoonGameMode.h"
 #include "NoonRules.h"
+#include "NoonStage.h"
+#include "Engine/Texture2D.h"
+#include "ImageUtils.h"
 #include "Engine/Canvas.h"
 #include "CanvasItem.h"
 #include "Engine/Font.h"
@@ -22,10 +25,10 @@ namespace
     };
 
     constexpr FLight Lights[] = {
-        { TEXT("42234D"), TEXT("FF7840"), TEXT("FFDF8C"), TEXT("783849"), TEXT("2B192D"), 785, 335 },
-        { TEXT("0B1331"), TEXT("546DA2"), TEXT("FFFADA"), TEXT("2A3563"), TEXT("101634"), 735, 183 },
-        { TEXT("405882"), TEXT("FFB478"), TEXT("FFF3BF"), TEXT("995866"), TEXT("382944"), 441, 363 },
-        { TEXT("1675A3"), TEXT("FCE3A6"), TEXT("FFFFDE"), TEXT("BE693D"), TEXT("482635"), 600, 128 }
+        { TEXT("42234D"), TEXT("FF7840"), TEXT("FFDF8C"), TEXT("783849"), TEXT("2B192D"), 742, 294 },
+        { TEXT("0B1331"), TEXT("546DA2"), TEXT("FFFADA"), TEXT("2A3563"), TEXT("101634"), 718, 242 },
+        { TEXT("405882"), TEXT("FFB478"), TEXT("FFF3BF"), TEXT("995866"), TEXT("382944"), 468, 339 },
+        { TEXT("1675A3"), TEXT("FCE3A6"), TEXT("FFFFDE"), TEXT("BE693D"), TEXT("482635"), 600, 238 }
     };
     static_assert(UE_ARRAY_COUNT(Lights) == Noon::PhaseCount);
 
@@ -46,6 +49,8 @@ ANoonGameMode::ANoonGameMode()
 void ANoonHUD::BeginPlay()
 {
     Super::BeginPlay();
+    Duelists = FImageUtils::ImportFileAsTexture2D(FPaths::ProjectContentDir() / TEXT("DuelArt/Duelists.png"));
+    ensureMsgf(Duelists, TEXT("Duelist atlas not staged"));
     PlayerOwner->bShowMouseCursor = true;
     PlayerOwner->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
 }
@@ -102,7 +107,7 @@ void ANoonHUD::DrawHUD()
     {
         // Scripted playthrough for visual regression checks, using the same clock and actions.
         const float Seconds = GetWorld()->GetTimeSeconds();
-        constexpr float Times[] = { .2f, .55f, 2.1f, 3.42f, 3.72f, 5.4f, 8.8f, 9.2f, 9.6f, 10.f, 10.4f };
+        constexpr float Times[] = { .2f, .55f, 2.1f, 3.42f, 3.72f, 5.4f, 8.8f, 9.2f, 9.6f, 10.f, 10.4f, 10.8f, 11.2f };
         if (LastCapture < UE_ARRAY_COUNT(Times) && Seconds >= Times[LastCapture])
         {
             ++LastCapture;
@@ -114,7 +119,12 @@ void ANoonHUD::DrawHUD()
                 Game.Advance(FMatch::RoundSeconds - Game.Elapsed + FMatch::SpinSeconds + 1.5);
                 if (LastCapture != 10) while (Game.Player.Points > 1 && Game.Play(ETactic::Guard)) {}
             }
-            if (LastCapture == 11) Game.Advance(61);
+            if (LastCapture == 11 || LastCapture == 12)
+            {
+                Game.Bot.Points = 0; // Hold a stable test pose at mid-round and just before expiry.
+                Game.Advance((LastCapture == 11 ? 30. : 59.5) - Game.Elapsed);
+            }
+            if (LastCapture == 13) Game.Advance(1);
             FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Match%02d.png"), LastCapture), false, false);
         }
     }
@@ -219,26 +229,47 @@ void ANoonHUD::DrawHUD()
         return;
     }
 
+    const FStageView View{ Canvas, Ox, Oy, Scale };
+    const bool ShowStage = Live && T >= .86f;
+    if (ShowStage)
+    {
+        View.DrawFloor(Order[Game.Round], Ground, Horizon);
+        if (Duelists)
+        {
+            // Equal atlas cells, each positioned by the midpoint between the boot soles.
+            const auto Place = [&](float Center, float CellU, float Pivot, float Size)
+            {
+                const float X = Center - Size * Pivot;
+                const float Y = 424 - Size * .985f;
+                DrawTexture(Duelists, Ox+X*Scale, Oy+Y*Scale, Size*Scale, Size*Scale,
+                    CellU, 0, .5f, 1, FLinearColor::White, BLEND_Translucent);
+            };
+            Place(265, 0, .453f, 265);
+            Place(935, .5f, .466f, 265);
+        }
+    }
+    if (Live) View.DrawFuse(Game.Elapsed, FMatch::RoundSeconds);
+
     const auto SidePanel = [&](const FSide& Side, float X, const TCHAR* Title, FLinearColor Color)
     {
-        Box(X, 83, 396, 116, Dark);
-        Label(Title, X - 151, 57, 26, Color);
-        Label(FString::Printf(TEXT("生命   %d / %d"), Side.Health, FSide::MaxHealth), X - 44, 57, 23, Cream);
-        Rect(X - 173, 80, 230, 7, Ground);
-        Rect(X - 173, 80, 230.f * Side.Health / FSide::MaxHealth, 7, Color);
-        Label(FString::Printf(TEXT("护盾  %d     蓄力  +%d"), Side.Shield, Side.Boost), X - 89, 111, 20, Cream);
-        Rect(X + 80, 44, 1, 78, Copper);
-        Label(Spinning ? TEXT("?") : Text(Side.Points), X + 138, 65, 48, Gold);
-        Label(TEXT("点数"), X + 138, 109, 19, Cream);
+        Box(X, 102, 396, 96, Dark);
+        Label(Title, X - 151, 79, 25, Color);
+        Label(FString::Printf(TEXT("生命   %d / %d"), Side.Health, FSide::MaxHealth), X - 44, 79, 23, Cream);
+        Rect(X - 173, 99, 230, 7, Ground);
+        Rect(X - 173, 99, 230.f * Side.Health / FSide::MaxHealth, 7, Color);
+        Label(FString::Printf(TEXT("护盾  %d     蓄力  +%d"), Side.Shield, Side.Boost), X - 89, 127, 20, Cream);
+        Rect(X + 80, 69, 1, 66, Copper);
+        Label(Spinning ? TEXT("?") : Text(Side.Points), X + 138, 87, 42, Gold);
+        Label(TEXT("点数"), X + 138, 126, 18, Cream);
     };
     SidePanel(Game.Player, 226, TEXT("你"), Mint);
     SidePanel(Game.Bot, 974, TEXT("对手"), Coral);
-    Box(600, 83, 246, 116, Dark);
-    Label(FString::Printf(TEXT("%02d    %s"), Game.Round+1, Name(Order[Game.Round])), 600, 54, 25, Gold);
-    const int32 Remaining = FMath::CeilToInt(FMatch::RoundSeconds - Game.Elapsed);
-    Label(Spinning ? TEXT("抽取点数") : FString::Printf(TEXT("%02d:%02d"), Remaining / 60, Remaining % 60),
-          600, 102, 39, Live && Remaining <= 10 ? Coral : Cream);
-    if (Live) Rect(482, 132, 236 * (1 - T / 60), 4, Gold);
+    Box(600, 102, 300, 96, Dark);
+    Label(FString::Printf(TEXT("%02d    %s"), Game.Round+1, Name(Order[Game.Round])), 600, 83, 30, Gold);
+    const FString Intent = Spinning ? FString(TEXT("抽取点数")) :
+        (Game.NextDecision >= FMatch::RoundSeconds ? FString(TEXT("本轮对手不再主动进攻")) :
+            FString::Printf(TEXT("对手决策    %d 秒后"), FMath::CeilToInt(Game.NextDecision - Game.Elapsed)));
+    Label(Intent, 600, 124, 21, Cream);
 
     if (Spinning || T < .86f)
     {
@@ -295,16 +326,6 @@ void ANoonHUD::DrawHUD()
             Rect(400, 620, 400, 4, Dark);
             Rect(400, 620, 400 * T / FMatch::SpinSeconds, 4, Gold);
             return;
-        }
-    }
-    if (T >= .86f)
-    {
-        Box(600, 212, 322, 46, Dark);
-        Label(FString::Printf(TEXT("对手决策    %d 秒后"), FMath::CeilToInt(Game.NextDecision - Game.Elapsed)), 600, 211, 22, Cream);
-        if (Game.NextDecision >= FMatch::RoundSeconds)
-        {
-            Box(600, 212, 322, 46, Dark);
-            Label(TEXT("本轮对手不再主动进攻"), 600, 211, 22, Cream);
         }
     }
     Box(600, 450, 576, 46, Dark);
