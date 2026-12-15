@@ -1,0 +1,11 @@
+.vs/
+.vscode/
+.idea/
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+*.sln
+*.slnx
+*.VC.db
+*.user
