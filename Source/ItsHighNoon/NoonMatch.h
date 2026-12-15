@@ -4,7 +4,7 @@
 
 namespace Noon
 {
-    enum class EStage : uint8 { Ready, Spin, Live, Finished };
+    enum class EStage : uint8 { Ready, Spin, Planning, Playback, Finished };
     enum class EOutcome : uint8 { None, Win, Loss, Draw };
     enum class ETactic : uint8 { Attack, Guard, Focus, Wait };
 
@@ -48,6 +48,8 @@ namespace Noon
         static constexpr double SpinSeconds = 3.0;
         static constexpr double RoundSeconds = 60.0;
         static constexpr double Interval = 5.0;
+        static constexpr double BeatSeconds = 1.25;
+        static constexpr double ImpactTime = .42;
         EStage Stage = EStage::Ready;
         EOutcome Outcome = EOutcome::None;
         FSide Player, Bot;
@@ -55,19 +57,25 @@ namespace Noon
         double Elapsed = 0;
         double NextDecision = Interval;
         FString Notice;
+        TArray<ETactic> Plan, Opponent;
+        int32 Beat = 0;
+        bool bApplied = false;
+        int32 LostPlayer = 0, LostBot = 0;
         int32 Multiplier() const { return Round == PhaseCount - 1 ? 3 : 1; }
-        bool CanPlay(ETactic Tactic) const;
-        bool Play(ETactic Tactic);
+        int32 Count() const { return FMath::Max(Plan.Num(), Opponent.Num()); }
+        ETactic Current(bool bPlayer) const;
+        bool Edit(ETactic Action, int32 From, int32 To);
+        void ClearPlan();
         void Start(int32 Seed);
         void Advance(double Seconds);
+        void Lock();
 
     private:
         FRandomStream Rng;
         void BeginSpin();
         void Reveal();
         void Finish();
-        void DecideAttack();
-        bool ReactTo(ETactic Tactic);
-        void Resolve(bool bPlayer, ETactic Tactic);
+        void Decide();
+        void Resolve();
     };
 }

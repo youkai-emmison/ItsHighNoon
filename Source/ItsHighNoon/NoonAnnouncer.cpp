@@ -52,6 +52,6 @@ void ANoonGameMode::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     const auto Before = Match.Stage;
     Match.Advance(DeltaSeconds);
-    if (Before == Noon::EStage::Spin && Match.Stage == Noon::EStage::Live && Announcer)
+    if (Before == Noon::EStage::Spin && Match.Stage == Noon::EStage::Planning && Announcer)
         Announcer->Speak(Match.Player.Points, Match.Bot.Points);
 }

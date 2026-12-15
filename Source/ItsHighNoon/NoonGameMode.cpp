@@ -94,38 +94,64 @@ void ANoonHUD::DrawHUD()
         if ((Click && Over(600, 557, 340, 66)) || PlayerOwner->WasInputKeyJustPressed(EKeys::Enter))
             Mode->StartMatch();
     }
-    else if (Game.Stage == EStage::Live)
+    else if (Game.Stage == EStage::Planning)
     {
-        const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three };
-        for (int32 I = 0; I < UE_ARRAY_COUNT(Moves); ++I)
-            if ((Click && Over(284 + 316 * I, 555, 296, 134)) || PlayerOwner->WasInputKeyJustPressed(Keys[I]))
-                Game.Play(Moves[I].Action);
+        const bool bRight = PlayerOwner->WasInputKeyJustPressed(EKeys::RightMouseButton);
+        const bool bCancel = PlayerOwner->WasInputKeyJustPressed(EKeys::Escape);
+        if (!bMouse || bCancel || (bRight && Drag.Active())) Drag.Cancel();
+        else if (bRight)
+        {
+            const int32 Index = FDrag::Hit(Game.Plan.Num(), MouseX, MouseY);
+            if (Index != INDEX_NONE) Game.Edit(ETactic::Wait, Index, INDEX_NONE);
+        }
+        else if (Click && Over(1037,589,250,62)) Game.Lock();
+        else if (Click && Over(1037,535,250,34)) Game.ClearPlan();
+        else
+        {
+            if (Click) Drag.Press(Game, MouseX, MouseY);
+            if (PlayerOwner->WasInputKeyJustReleased(EKeys::LeftMouseButton)) Drag.Release(Game, MouseX, MouseY);
+            else if (!PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton)) Drag.Cancel();
+        }
     }
+    if (Game.Stage != EStage::Planning) Drag.Cancel();
 
 #if !UE_BUILD_SHIPPING
     if (FParse::Param(FCommandLine::Get(), TEXT("NoonCaptureMatch")))
     {
-        // Scripted playthrough for visual regression checks, using the same clock and actions.
         const float Seconds = GetWorld()->GetTimeSeconds();
-        constexpr float Times[] = { .2f, .55f, 2.1f, 3.42f, 3.72f, 5.4f, 8.8f, 9.2f, 9.6f, 10.f, 10.4f, 10.8f, 11.2f };
+        constexpr float Times[] = { .2f, .55f, 2.1f, 3.42f, 3.72f, 5.f, 5.5f, 6.f, 6.5f, 7.f, 7.6f, 8.9f, 10.1f, 11.1f };
         if (LastCapture < UE_ARRAY_COUNT(Times) && Seconds >= Times[LastCapture])
         {
             ++LastCapture;
             if (LastCapture == 2) Game.Start(842);
-            if (LastCapture == 6) Game.Play(ETactic::Attack);
-            if (LastCapture == 7) while (Game.Player.Points > 1 && Game.Play(ETactic::Guard)) {}
-            if (LastCapture == 8 || LastCapture == 9 || LastCapture == 10)
+            const auto Append = [&](int32 I)
             {
-                Game.Advance(FMatch::RoundSeconds - Game.Elapsed + FMatch::SpinSeconds + 1.5);
-                if (LastCapture != 10) while (Game.Player.Points > 1 && Game.Play(ETactic::Guard)) {}
-            }
-            if (LastCapture == 11 || LastCapture == 12)
+                Drag.Press(Game, FDrag::CardX(I), 570);
+                Drag.Release(Game, 1080,470);
+            };
+            if (LastCapture == 7)
             {
-                Game.Bot.Points = 0; // Hold a stable test pose at mid-round and just before expiry.
-                Game.Advance((LastCapture == 11 ? 30. : 59.5) - Game.Elapsed);
+                Append(2); Append(0); Append(1); Append(0);
             }
-            if (LastCapture == 13) Game.Advance(1);
-            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Match%02d.png"), LastCapture), false, false);
+            if (LastCapture == 8)
+            {
+                Drag.Press(Game, 470,470);
+                Drag.Release(Game,146,470);
+                Game.Advance(30 - Game.Elapsed);
+            }
+            if (LastCapture == 9)
+            {
+                Drag.Press(Game, FDrag::CardX(1),570);
+                MouseX = 730;
+                MouseY = 483;
+            }
+            if (LastCapture == 10) Game.Lock();
+            if (LastCapture == 14)
+            {
+                while (Game.Stage == EStage::Playback) Game.Advance(.1);
+                Game.Advance(4.5);
+            }
+            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Plan%02d.png"), LastCapture), false, false);
         }
     }
 #endif
@@ -205,7 +231,8 @@ void ANoonHUD::DrawHUD()
         }
     };
     const auto Text = [&](int32 Number) { return FString::FromInt(Number); };
-    const bool Live = Game.Stage == EStage::Live;
+    const bool Live = Game.Stage == EStage::Planning;
+    const bool Playing = Game.Stage == EStage::Playback;
     const bool Spinning = Game.Stage == EStage::Spin;
     const bool Ready = Game.Stage == EStage::Ready;
     const bool Finished = Game.Stage == EStage::Finished;
@@ -220,7 +247,7 @@ void ANoonHUD::DrawHUD()
         Label(Title, 604, 200, 112, Dark);
         Label(Title, 600, 195, 112, Cream);
         Box(600, 304, 460, 54, Dark);
-        Label(Ready ? TEXT("单人对决     /     四回合     /     每轮 60 秒") :
+        Label(Ready ? TEXT("单人对决     /     四回合     /     排牌 60 秒") :
             FString::Printf(TEXT("你的生命  %d      对手生命  %d"), Game.Player.Health, Game.Bot.Health), 600, 303, 24, Cream);
         Label(Ready ? TEXT("每轮重抽 7 – 12 点，午时点数翻至三倍") : Game.Notice, 600, 485, 24, Cream);
         Box(600, 557, 340, 66, Over(600, 557, 340, 66) ? Cream : Gold);
@@ -230,7 +257,7 @@ void ANoonHUD::DrawHUD()
     }
 
     const FStageView View{ Canvas, Ox, Oy, Scale };
-    const bool ShowStage = Live && T >= .86f;
+    const bool ShowStage = Playing || (Live && T >= .86f);
     if (ShowStage)
     {
         View.DrawFloor(Order[Game.Round], Ground, Horizon);
@@ -267,11 +294,11 @@ void ANoonHUD::DrawHUD()
     Box(600, 102, 300, 96, Dark);
     Label(FString::Printf(TEXT("%02d    %s"), Game.Round+1, Name(Order[Game.Round])), 600, 83, 30, Gold);
     const FString Intent = Spinning ? FString(TEXT("抽取点数")) :
-        (Game.NextDecision >= FMatch::RoundSeconds ? FString(TEXT("本轮对手不再主动进攻")) :
-            FString::Printf(TEXT("对手决策    %d 秒后"), FMath::CeilToInt(Game.NextDecision - Game.Elapsed)));
+        (Playing ? FString::Printf(TEXT("自动结算    %d / %d"), Game.Beat+1, Game.Count()) :
+            FString::Printf(TEXT("排牌中    ·    已排 %d 张"), Game.Plan.Num()));
     Label(Intent, 600, 124, 21, Cream);
 
-    if (Spinning || T < .86f)
+    if (Spinning || (Live && T < .86f))
     {
         const auto Wheel = [&](const FWheel& W, float X, FLinearColor Tint)
         {
@@ -322,32 +349,101 @@ void ANoonHUD::DrawHUD()
         if (Spinning)
         {
             Label(Game.Multiplier() == 3 ? TEXT("决胜轮    /    抽取点数 × 3") : TEXT("双方独立抽取 7 – 12 点"), 600, 518, 32, Gold);
-            Label(TEXT("点数揭晓后立即开局，演出不占用对战时间"), 600, 573, 22, Cream);
+            Label(TEXT("点数揭晓后开始排牌，限时 60 秒"), 600, 573, 22, Cream);
             Rect(400, 620, 400, 4, Dark);
             Rect(400, 620, 400 * T / FMatch::SpinSeconds, 4, Gold);
             return;
         }
     }
-    Box(600, 450, 576, 46, Dark);
-    Label(T < .86f ? FString::Printf(TEXT("你  %d 点       对手  %d 点"), Game.Player.Wheel.Value()*Game.Multiplier(),
-        Game.Bot.Wheel.Value()*Game.Multiplier()) : Game.Notice, 600, 449, 24, Cream);
     const FLinearColor Colors[] = { Coral, Mint, Gold };
-    for (int32 I = 0; I < UE_ARRAY_COUNT(Moves); ++I)
+    const FLinearColor Muted = Ink(TEXT("AA9495"));
+    const FLinearColor Wood = Ink(TEXT("382939"));
+    const auto Row = [&](const TArray<ETactic>& Cards, float Y, const TCHAR* Title, FLinearColor Tint)
     {
-        const float X = 284 + 316 * I;
-        const auto& Move = Moves[I];
-        const bool Allowed = Game.CanPlay(Move.Action);
-        const bool Hot = Over(X, 555, 296, 134) && Allowed;
-        const auto Edge = Allowed ? Colors[I] : Ink(TEXT("908084"));
-        Box(X, 555, 296, 134, Edge);
-        Box(X, 555, 290, 128, Hot ? Ground : Dark);
-        Label(Text(I+1), X - 115, 520, 22, Edge);
-        Label(Move.Title, X, 532, 36, Edge);
-        Dot(X + 107, 524, 22, Edge);
-        Label(Text(Move.Cost), X + 107, 524, 26, Dark);
-        FString Info = Move.Detail;
-        if (!Allowed) Info = Game.Player.Points < Move.Cost ? TEXT("点数不足") : TEXT("已蓄力");
-        Label(Info, X, 586, 23, Allowed ? Cream : Edge);
+        Box(600,Y,1136,74,Dark);
+        Label(Title,88,Y,22,Tint);
+        Rect(135,Y-22,1,44,Copper);
+        const int32 N = Cards.Num();
+        const float Pitch = FDrag::Pitch(Playing ? Game.Count() : N);
+        if (N == 0) Label(Playing ? TEXT("本轮未排牌") : TEXT("将下方手牌拖到这里，按从左到右的顺序出牌"),639,Y,24,Cream);
+        for (int32 I=0; I<N; ++I)
+        {
+            const int32 Card = int32(Cards[I]);
+            const bool Past = Playing && I < Game.Beat;
+            const bool Current = Playing && Game.Beat == I;
+            const bool Hover = !Playing && FDrag::Hit(N,MouseX,MouseY) == I;
+            const FLinearColor Edge = Past || (!Playing && Drag.Source == I) ? Muted : Colors[Card];
+            const float X = FDrag::Left + (I+.5f)*Pitch;
+            const float W = Pitch-4;
+            Box(X,Y,W,58,Current ? Cream : Edge);
+            if (!Current) Box(X,Y,W-3,55,Hover ? Ground : Wood);
+            const FLinearColor TextColor = Current ? Dark : Edge;
+            const FString TitleText = Moves[Card].Title;
+            if (Pitch >= 94)
+            {
+                Label(Text(I+1),X-Pitch*.31f,Y,18,TextColor);
+                Label(TitleText,X+Pitch*.10f,Y,24,TextColor);
+            }
+            else
+            {
+                Label(Text(I+1),X,Y-12,16,TextColor);
+                Label(Pitch >= 46 ? TitleText : TitleText.Left(1),X,Y+10,20,TextColor);
+            }
+        }
+        if (Drag.Active() && !Playing && FDrag::InRow(MouseX,MouseY))
+            Rect(FDrag::Left + Pitch * FDrag::Gap(N,MouseX)-2,Y-32,4,64,Gold);
+    };
+
+    if (Playing)
+    {
+        Row(Game.Plan,493,TEXT("你"),Mint);
+        Row(Game.Opponent,577,TEXT("对手"),Coral);
+        const auto Result = [&](bool bPlayer)
+        {
+            const ETactic Card = Game.Current(bPlayer);
+            if (Card == ETactic::Wait) return FString(TEXT("等待"));
+            const FString Title = Moves[int32(Card)].Title;
+            if (!Game.bApplied) return Title;
+            if (Card == ETactic::Attack) return FString::Printf(TEXT("进攻  ·  伤害 %d"), bPlayer ? Game.LostBot : Game.LostPlayer);
+            return Card == ETactic::Guard ? FString(TEXT("防御  ·  护盾 +2")) : FString(TEXT("蓄力  ·  下次 +5"));
+        };
+        Box(600,290,414,100,Dark);
+        Label(TEXT("你"),476,268,20,Mint);
+        Label(TEXT("对手"),724,268,20,Coral);
+        Label(TEXT("VS"),600,295,25,Gold);
+        Label(Result(true),488,309,23,Cream);
+        Label(Result(false),712,309,23,Cream);
+        Label(TEXT("自动结算中    /    同组先处理防御和蓄力，再结算攻击"),600,644,21,Cream);
+        return;
     }
-    Label(TEXT("测试牌组    /    点击或按 1 – 3 出牌    /    余点不保留"), 600, 648, 19, Cream);
+    Row(Game.Plan,471,TEXT("序列"),Gold);
+    for (int32 I=0; I<UE_ARRAY_COUNT(Moves); ++I)
+    {
+        const float X = FDrag::CardX(I);
+        const auto& Move = Moves[I];
+        const bool Allowed = Game.Player.Points >= Move.Cost;
+        const bool Hot = Over(X,572,268,106) && Allowed && !Drag.Active();
+        const FLinearColor Edge = Allowed ? Colors[I] : Muted;
+        Box(X,572,268,106,Edge);
+        Box(X,572,263,101,Hot ? Wood : Dark);
+        Label(Move.Title,X,551,31,Edge);
+        Dot(X+97,549,19,Edge);
+        Label(Text(Move.Cost),X+97,549,23,Dark);
+        Label(Allowed ? Move.Detail : TEXT("点数不足"),X,596,21,Allowed ? Cream : Muted);
+    }
+    Box(1037,535,250,34,Over(1037,535,250,34) ? Wood : Dark);
+    Label(TEXT("清空序列"),1037,534,20,Game.Plan.IsEmpty() ? Muted : Cream);
+    Box(1037,589,250,62,Over(1037,589,250,62) ? Cream : Gold);
+    Label(TEXT("开始战斗"),1037,588,28,Dark);
+    const FString Help = Drag.Active() ? TEXT("松开插入序列    /    拖回手牌区撤回    /    右键取消") :
+        TEXT("拖动排牌或调序    /    右键撤回    /    燃绳耗尽后自动开战");
+    Label(Game.Notice.IsEmpty() ? Help : Game.Notice,600,649,20,Game.Notice.IsEmpty() ? Cream : Coral);
+    if (Drag.Active())
+    {
+        const int32 I = int32(Drag.Held);
+        const float X = FMath::Clamp(MouseX,75.f,1125.f);
+        const float Y = FMath::Clamp(MouseY-43,31.f,640.f);
+        Box(X,Y,144,56,Colors[I]);
+        Label(FString::Printf(TEXT("%s   ·   %d"),Moves[I].Title,Moves[I].Cost),X,Y,25,Dark);
+    }
 }

@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
-#include "NoonMatch.h"
+#include "NoonDrag.h"
 #include "NoonGameMode.generated.h"
 
 UCLASS()
@@ -28,6 +28,7 @@ public:
     virtual void DrawHUD() override;
 
 private:
+    Noon::FDrag Drag;
     int32 LastCapture = 0;
     UPROPERTY(Transient)
     TObjectPtr<UTexture2D> Duelists;
