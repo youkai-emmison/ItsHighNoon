@@ -16,6 +16,7 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     Noon::FMatch Match;
     void StartMatch(Noon::EHero Human, Noon::EHero Rival);
+    void ReturnHome();
 private:
     TSharedPtr<struct FNoonAnnouncer> Announcer;
 };

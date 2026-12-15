@@ -10,6 +10,8 @@
 #include "UnrealClient.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "InputKeyEventArgs.h"
 
 namespace
 {
@@ -92,7 +94,19 @@ void ANoonHUD::DrawHUD()
     const auto Toggle = [](EHero& Who){ Who = Who==EHero::King ? EHero::Witch : EHero::King; };
     const auto KnownX = [](int32 I){ return 450.f+150*(I%3); };
     const auto KnownY = [](int32 I){ return 233.f+41*(I/3); };
-    if (Game.Stage == EStage::Ready || Game.Stage == EStage::Finished)
+    // Consume a single press before handling clicks or Enter on the destination screen.
+    if (PlayerOwner->WasInputKeyJustPressed(EKeys::Escape))
+    {
+        if (BookTab==INDEX_NONE && Game.Stage==EStage::Ready)
+        {
+            UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
+            return;
+        }
+        BookTab=INDEX_NONE;
+        Drag.Cancel();
+        Mode->ReturnHome();
+    }
+    else if (Game.Stage == EStage::Ready || Game.Stage == EStage::Finished)
     {
         if (BookTab==INDEX_NONE)
         {
@@ -106,8 +120,7 @@ void ANoonHUD::DrawHUD()
     else if (Game.Stage == EStage::Planning)
     {
         const bool bRight = PlayerOwner->WasInputKeyJustPressed(EKeys::RightMouseButton);
-        const bool bCancel = PlayerOwner->WasInputKeyJustPressed(EKeys::Escape);
-        if (!bMouse || bCancel || (bRight && Drag.Active())) Drag.Cancel();
+        if (!bMouse || (bRight && Drag.Active())) Drag.Cancel();
         else if (bRight)
         {
             const int32 Index = FDrag::Hit(Game.Player.Plan.Num(),MouseX,MouseY);
@@ -132,6 +145,38 @@ void ANoonHUD::DrawHUD()
     if (Game.Stage != EStage::Planning) Drag.Cancel();
 
 #if !UE_BUILD_SHIPPING
+    if (FParse::Param(FCommandLine::Get(),TEXT("NoonEscapeCheck")))
+    {
+        // Drive the controller's real press/repeat/release path in standalone regression runs.
+        const int32 Frame = LastCapture++;
+        const int32 Case = Frame/6;
+        const auto Send = [&](EInputEvent Event)
+        {
+            PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Escape,Event,Event==IE_Released ? 0.f : 1.f));
+        };
+        if (Frame%6==0 && Case<5)
+        {
+            if (Case==4) BookTab=0;
+            else
+            {
+                Game.Start(42,Human,Rival);
+                if (Case>=1) Game.Advance(4.);
+                if (Case==1) { Drag.Held=Game.Player.Hand[0]; Drag.Round=Game.Round; }
+                if (Case==2) Game.Lock();
+                if (Case==3) Game.Advance(500.);
+            }
+            Send(IE_Pressed);
+        }
+        if (Frame%6==1) Send(IE_Repeat);
+        if (Frame%6==3) Send(IE_Released);
+        if (Frame%6==5)
+        {
+            const bool Home = Game.Stage==EStage::Ready && BookTab==INDEX_NONE && !Drag.Active()
+                && Game.Player.Hand.IsEmpty() && Game.Bot.Plan.IsEmpty() && Game.Elapsed==0.;
+            UE_LOG(LogTemp,Display,TEXT("NoonEscapeCheck case %d home=%d"),Case,int32(Home));
+        }
+        if (Frame==30) Send(IE_Pressed);
+    }
     if (FParse::Param(FCommandLine::Get(),TEXT("NoonCaptureMatch")))
     {
         const int32 Page = int32(GetWorld()->GetTimeSeconds()*1.6f);
@@ -282,7 +327,7 @@ void ANoonHUD::DrawHUD()
         if (Button(102,44,148,TEXT("King"),King)) BookHero = EHero::King;
         if (Button(268,44,158,TEXT("独眼女巫"),!King)) BookHero = EHero::Witch;
         Label(FString::Printf(TEXT("生命上限  %d     /     起始 %d 张  ·  完整 %d 张"),Life(BookHero),Starter(BookHero).Num(),FullDeck(BookHero).Num()),670,44,22,Cream);
-        if (Button(1096,44,150,TEXT("返回"),false) || PlayerOwner->WasInputKeyJustPressed(EKeys::BackSpace))
+        if (Button(1096,44,150,TEXT("Esc  返回"),false) || PlayerOwner->WasInputKeyJustPressed(EKeys::BackSpace))
         {
             BookTab = INDEX_NONE;
             return;
@@ -350,7 +395,7 @@ void ANoonHUD::DrawHUD()
             Label(FString::Printf(TEXT("%s    ·    %s"),I ? TEXT("对手") : TEXT("你"),HeroName(Choice)),X,389,24,Tint);
             Label(FString::Printf(TEXT("生命 %d    /    %d 张牌    /    点击切换"),Life(Choice),FullDeck(Choice).Num()),X,423,18,Cream);
         }
-        Label(TEXT("点击角色切换人选    /    按 Enter 开始"), 600, 630, 20, Cream);
+        Label(Ready ? TEXT("Enter  开始对决    /    Esc  退出游戏") : TEXT("Enter  再来一局    /    Esc  返回首页"), 600, 630, 20, Cream);
         return;
     }
 
@@ -463,7 +508,7 @@ void ANoonHUD::DrawHUD()
         if (Spinning)
         {
             Label(Game.Multiplier() == 3 ? TEXT("决胜轮    /    抽取点数 × 3") : TEXT("双方独立抽取 7 – 12 点"), 600, 518, 32, Gold);
-            Label(TEXT("点数揭晓后开始排牌，限时 60 秒"), 600, 573, 22, Cream);
+            Label(TEXT("排牌限时 60 秒    /    Esc 返回首页"), 600, 573, 22, Cream);
             Rect(400, 620, 400, 4, Dark);
             Rect(400, 620, 400 * T / FMatch::SpinSeconds, 4, Gold);
             return;
@@ -520,7 +565,7 @@ void ANoonHUD::DrawHUD()
             Label(Detail + (Game.bApplied && Loss ? FString::Printf(TEXT("  生命 -%d"),Loss) : FString()),X,326,19,Gold);
         }
         Label(TEXT("VS"),600,286,22,Gold);
-        Label(TEXT("自动结算中    /    同组先处理防御和效果，再结算攻击"),600,644,21,Cream);
+        Label(TEXT("自动结算中    /    同组先处理防御和效果，再结算攻击    /    Esc 返回首页"),600,644,21,Cream);
         return;
     }
 
@@ -588,7 +633,7 @@ void ANoonHUD::DrawHUD()
     Box(1037,609,250,45,Over(1037,609,250,45) ? Cream : Gold);
     Label(TEXT("开始战斗"),1037,608,24,Dark);
     const FString Help=Drag.Active() ? TEXT("松开插入序列    /    拖回手牌区撤回    /    右键取消") :
-        TEXT("拖牌调序    /    悬停查看效果    /    右键撤回    /    燃绳耗尽自动开战");
+        TEXT("拖牌调序    /    悬停查看效果    /    右键撤回    /    燃绳耗尽自动开战    /    Esc 返回首页");
     Label(Game.Notice.IsEmpty() ? Help : Game.Notice,600,652,19,Game.Notice.IsEmpty() ? Cream : Coral);
     ECard Detail=ECard::None;
     const int32 Arranged=FDrag::Hit(P.Plan.Num(),MouseX,MouseY);

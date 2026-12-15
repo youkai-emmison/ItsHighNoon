@@ -28,6 +28,13 @@ struct FNoonAnnouncer
 #endif
     }
 
+    void Stop()
+    {
+#if PLATFORM_WINDOWS
+        if (Voice.IsValid()) Voice->Speak(nullptr, SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr);
+#endif
+    }
+
     void Speak(int32 Left, int32 Right)
     {
 #if PLATFORM_WINDOWS
@@ -39,6 +46,12 @@ struct FNoonAnnouncer
 #endif
     }
 };
+
+void ANoonGameMode::ReturnHome()
+{
+    if (Announcer) Announcer->Stop();
+    Match = Noon::FMatch{};
+}
 
 void ANoonGameMode::StartMatch(Noon::EHero Human, Noon::EHero Rival)
 {
