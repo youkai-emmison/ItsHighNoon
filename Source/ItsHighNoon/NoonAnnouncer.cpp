@@ -40,11 +40,11 @@ struct FNoonAnnouncer
     }
 };
 
-void ANoonGameMode::StartMatch()
+void ANoonGameMode::StartMatch(Noon::EHero Human, Noon::EHero Rival)
 {
     if (!Announcer && !FParse::Param(FCommandLine::Get(), TEXT("NoSound")))
         Announcer = MakeShared<FNoonAnnouncer>();
-    Match.Start(FMath::Rand());
+    Match.Start(FMath::Rand(),Human,Rival);
 }
 
 void ANoonGameMode::Tick(float DeltaSeconds)
@@ -53,5 +53,5 @@ void ANoonGameMode::Tick(float DeltaSeconds)
     const auto Before = Match.Stage;
     Match.Advance(DeltaSeconds);
     if (Before == Noon::EStage::Spin && Match.Stage == Noon::EStage::Planning && Announcer)
-        Announcer->Speak(Match.Player.Points, Match.Bot.Points);
+        Announcer->Speak(Match.Player.Budget, Match.Bot.Budget);
 }

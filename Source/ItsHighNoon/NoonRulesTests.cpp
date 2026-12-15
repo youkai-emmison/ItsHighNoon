@@ -1,4 +1,5 @@
 #include "NoonRules.h"
+#include "NoonCards.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -8,17 +9,20 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoonDeckTest, "ItsHighNoon.Rules.Deck",
 bool FNoonDeckTest::RunTest(const FString& Parameters)
 {
     using namespace Noon;
-    const TArray<FCard> Common = { {TEXT("A"), ECardKind::Defense}, {TEXT("B"), ECardKind::Defense} };
-    const FCharacter First { TEXT("One"), { {TEXT("C"), ECardKind::Attack} } };
-    const FCharacter Second { TEXT("Two"), { {TEXT("D"), ECardKind::Effect} } };
-    auto Deck = BuildDeck(Common, First);
-    const auto Other = BuildDeck(Common, Second);
-    TestEqual(TEXT("Two common cards and one specific card"), Deck.Num(), 3);
-    TestTrue(TEXT("Both defense cards remain"), Deck.Num() == 3 && Deck[0].Id != Deck[1].Id
-        && Deck[0].Kind == Deck[1].Kind && Deck[2].Id == TEXT("C"));
-    Deck.Reset();
-    TestTrue(TEXT("Independent decks"), Other.Num() == 3 && Other[2].Id == TEXT("D")
-        && First.SignatureCards.Num() == 1 && Common.Num() == 2);
+    auto King=FullDeck(EHero::King);
+    const auto Witch=FullDeck(EHero::Witch);
+    TestEqual(TEXT("King including five expansions"),King.Num(),16);
+    TestEqual(TEXT("Witch including seven expansions"),Witch.Num(),19);
+    for (const auto& Card : CardCatalog)
+    {
+        const auto& Deck=Card.Owner==EHero::King ? King : Witch;
+        int32 Copies=0;
+        for (ECard Id : Deck) Copies+=Id==Card.Id ? 1 : 0;
+        TestEqual(TEXT("Expansions once, no ultimates"),Copies,
+            Special(Card.Id) ? 0 : FMath::Max(1,Card.Copies));
+    }
+    King.Reset();
+    TestTrue(TEXT("Independent deck copies"),Witch.Num()==19 && FullDeck(EHero::King).Num()==16);
     return true;
 }
 

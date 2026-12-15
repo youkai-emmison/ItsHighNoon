@@ -15,7 +15,7 @@ public:
     ANoonGameMode();
     virtual void Tick(float DeltaSeconds) override;
     Noon::FMatch Match;
-    void StartMatch();
+    void StartMatch(Noon::EHero Human, Noon::EHero Rival);
 private:
     TSharedPtr<struct FNoonAnnouncer> Announcer;
 };
@@ -30,6 +30,8 @@ public:
 
 private:
     Noon::FDrag Drag;
+    Noon::EHero Human = Noon::EHero::King;
+    Noon::EHero Rival = Noon::EHero::Witch;
     Noon::EHero BookHero = Noon::EHero::King;
     int32 BookTab = INDEX_NONE;
     int32 LastCapture = 0;

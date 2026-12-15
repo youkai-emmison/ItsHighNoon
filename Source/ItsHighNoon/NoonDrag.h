@@ -7,13 +7,21 @@ namespace Noon
     // All input and drawing use the same virtual canvas, including letterboxing.
     struct FDrag
     {
-        ETactic Held = ETactic::Wait;
+        int32 Held = INDEX_NONE;
         int32 Source = INDEX_NONE;
         int32 Round = INDEX_NONE;
 
         static constexpr float Left = 144, Span = 1008;
         static float Pitch(int32 Count) { return FMath::Min(131.f, Span / FMath::Max(1, Count)); }
-        static float CardX(int32 Index) { return 176 + 284 * Index; }
+        static float CardPitch(int32 Count) { return FMath::Min(172.f,860.f/FMath::Max(Count,1)); }
+        static float CardX(int32 Index, int32 Count) { return 458.f + (Index-(Count-1)*.5f)*CardPitch(Count); }
+        static int32 HandAt(int32 Count, float X, float Y)
+        {
+            if (Y>=516 && Y<=632)
+                for (int32 I=0; I<Count; ++I)
+                    if (FMath::Abs(X-CardX(I,Count))<CardPitch(Count)/2-2) return I;
+            return INDEX_NONE;
+        }
         static bool InRow(float X, float Y) { return X >= 32 && X < 1168 && Y >= 434 && Y < 508; }
         static int32 Hit(int32 Count, float X, float Y)
         {
@@ -24,23 +32,27 @@ namespace Noon
         {
             return FMath::Clamp(FMath::RoundToInt((X-Left)/Pitch(Count)), 0, Count);
         }
-        bool Active() const { return Held != ETactic::Wait; }
+        bool Active() const { return Held != INDEX_NONE; }
         void Cancel() { *this = FDrag{}; }
         void Press(FMatch& Game, float X, float Y)
         {
             Cancel();
             if (Game.Stage != EStage::Planning) return;
             Round = Game.Round;
-            Source = Hit(Game.Plan.Num(), X, Y);
-            if (Source != INDEX_NONE) Held = Game.Plan[Source];
-            else if (Y >= 519 && Y <= 625)
+            const auto& P = Game.Player;
+            Source = Hit(P.Plan.Num(), X, Y);
+            if (Source != INDEX_NONE)
             {
-                for (int32 I=0; I<UE_ARRAY_COUNT(Moves); ++I)
-                {
-                    if (FMath::Abs(X-CardX(I)) > 134) continue;
-                    if (Game.Player.Points < Moves[I].Cost) Game.Notice = TEXT("点数不足");
-                    else Held = Moves[I].Action;
-                }
+                if (Source < Game.Bot.Revealed) { Game.Notice=TEXT("对手已揭示，无法移动"); return; }
+                Held = P.Plan[Source].Slot;
+            }
+            else
+            {
+                const int32 Index = HandAt(P.Hand.Num(),X,Y);
+                if (Index==INDEX_NONE) return;
+                const int32 Slot=P.Hand[Index];
+                if (P.Cost(P.Deck[Slot])>P.Points) Game.Notice=TEXT("点数不足");
+                else Held=Slot;
             }
             if (Active()) Game.Notice.Reset();
         }
@@ -50,7 +62,7 @@ namespace Noon
             {
                 if (InRow(X,Y))
                 {
-                    int32 Position = Gap(Game.Plan.Num(), X);
+                    int32 Position = Gap(Game.Player.Plan.Num(), X);
                     if (Source != INDEX_NONE && Position > Source) --Position;
                     Game.Edit(Held, Source, Position);
                 }

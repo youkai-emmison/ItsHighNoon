@@ -23,138 +23,202 @@ bool FWheelTest::RunTest(const FString& Parameters)
             TestEqual(TEXT("Six distinct marks"), Seen.Num(), 6);
         }
         G.Advance(3);
-        bDifferent |= G.Player.Points != G.Bot.Points;
-        bEqual |= G.Player.Points == G.Bot.Points;
+        bDifferent |= G.Player.Points != G.Bot.Budget;
+        bEqual |= G.Player.Points == G.Bot.Budget;
         TestEqual(TEXT("Player award"), G.Player.Points, G.Player.Wheel.Value());
-        TestEqual(TEXT("Opponent award"), G.Bot.Points, G.Bot.Wheel.Value());
+        TestEqual(TEXT("Opponent award"), G.Bot.Budget, G.Bot.Wheel.Value());
     }
     TestTrue(TEXT("Independent rolls can match or differ"), bDifferent && bEqual);
     return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoonDragTest, "ItsHighNoon.Rules.Drag",
-    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoonHandTest,"ItsHighNoon.Rules.Hand",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FNoonHandTest::RunTest(const FString& Parameters)
+{
+    using namespace Noon;
+    for (int32 Seed=0; Seed<120; ++Seed)
+    {
+        FMatch G;
+        G.Start(Seed);
+        G.Advance(3);
+        TestEqual(TEXT("King full"),G.Player.Deck.Num(),16);
+        TestEqual(TEXT("Witch full"),G.Bot.Deck.Num(),19);
+        TestEqual(TEXT("Five"),G.Player.Hand.Num(),5);
+        TestTrue(TEXT("Witch guarantee"),G.Bot.Deck.FindByPredicate([](ECard C){return DreamGain(C)>0;})!=nullptr &&
+            G.Bot.Deck.IndexOfByPredicate([](ECard C){return DreamGain(C)>0;})<5);
+        G.Advance(59.75);
+        TestTrue(TEXT("No combat before lock"),G.Player.Health==70 && G.Bot.Health==85);
+        G.Advance(.25);
+        TestTrue(TEXT("Auto combat"),G.Stage==EStage::Playback);
+        G.Advance(500);
+        TestTrue(TEXT("Terminal"),G.Stage==EStage::Finished && G.Round<=3);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoonDragTest,"ItsHighNoon.Rules.Drag",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FNoonDragTest::RunTest(const FString& Parameters)
 {
     using namespace Noon;
     FMatch G;
-    FDrag Drag;
-    G.Start(67);
-    TestFalse(TEXT("Spin is locked"), G.Edit(ETactic::Guard,-1,0));
+    FDrag D;
+    G.Start(130,EHero::Witch,EHero::King);
     G.Advance(3);
-    const int32 Budget = G.Player.Points;
-    Drag.Press(G,176,570);
-    Drag.Release(G,176,570);
-    TestTrue(TEXT("Click does not play"), G.Plan.IsEmpty());
-    Drag.Press(G,176,570);
-    Drag.Release(G,400,470);
-    Drag.Press(G,744,570);
-    Drag.Release(G,145,470);
-    TestTrue(TEXT("Insert before"), G.Plan.Num()==2 && G.Plan[0]==ETactic::Focus && G.Plan[1]==ETactic::Attack);
-    TestEqual(TEXT("Reserve once"),G.Player.Points,Budget-4);
-    TestFalse(TEXT("Invalid double focus"),G.Edit(ETactic::Focus,-1,0));
-    TestEqual(TEXT("Invalid edit has no cost"),G.Player.Points,Budget-4);
-    Drag.Press(G,190,470);
-    Drag.Release(G,660,470);
-    TestTrue(TEXT("Reorder"),G.Plan.Num()==2 && G.Plan[0]==ETactic::Attack && G.Plan[1]==ETactic::Focus);
-    TestEqual(TEXT("No reorder fee"),G.Player.Points,Budget-4);
-    Drag.Press(G,190,470);
-    Drag.Release(G,400,570);
-    TestEqual(TEXT("Return and refund"),G.Player.Points,Budget-2);
+    auto& P=G.Player;
+    P.Budget=12;
+    P.Deck={ECard::Omen,ECard::Awake,ECard::Meditation,ECard::WGuard,ECard::WStrike,ECard::Nap};
+    P.Draft({},G.Bot.Plan.Num());
+    const auto Before=P.Hand;
+    D.Press(G,FDrag::CardX(0,5),570);
+    D.Release(G,300,470);
+    TestTrue(TEXT("Dream draw and reveal"),P.Dream==2 && P.Revealed==1 && P.Points==9 && P.Hand.Contains(5));
+    const int32 Prefix=G.Bot.Plan[0].Slot;
+    G.Advance(10);
+    TestEqual(TEXT("AI prefix immutable"),G.Bot.Plan[0].Slot,Prefix);
+    TestTrue(TEXT("Play draw"),G.Edit(5,-1,1));
+    TestFalse(TEXT("No move before source"),G.Edit(5,1,0));
+    TestTrue(TEXT("Remove source"),G.Edit(-1,0,-1));
+    TestTrue(TEXT("Dependent removal"),P.Hand==Before && P.Plan.IsEmpty() && P.Dream==0 && P.Points==12);
+    G.Edit(1,-1,0); G.Edit(2,-1,1);
+    TestTrue(TEXT("Own gain before condition"),P.Plan.Num()==2 && P.Plan[1].Known==1);
+    G.Edit(2,1,0);
+    TestTrue(TEXT("Reorder"),P.Plan.Num()==2 && P.Plan[0].Known==0 && P.Plan[1].Known==1);
     G.ClearPlan();
-    TestEqual(TEXT("Refund all"),G.Player.Points,Budget);
-    G.Player.Points=36;
-    for (int32 I=0; I<36; ++I) TestTrue(TEXT("Max plan"),G.Edit(ETactic::Guard,-1,I));
-    TestFalse(TEXT("Budget cap"),G.Edit(ETactic::Guard,-1,36));
-    TestEqual(TEXT("Rightmost slot accessible"),FDrag::Hit(36,1147,471),35);
+    TestTrue(TEXT("Refund"),P.Hand==Before && P.Points==12);
+    G.Bot.Revealed=0;
+    G.Lock();
+    TestFalse(TEXT("Lock prevents edits"),G.Edit(0,-1,0));
     return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoonTimingTest, "ItsHighNoon.Rules.Timing",
-    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FNoonTimingTest::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoonKingTest,"ItsHighNoon.Rules.King",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FNoonKingTest::RunTest(const FString& Parameters)
 {
     using namespace Noon;
     FMatch G;
-    G.Start(67);
+    G.Start(44);
     G.Advance(3);
-    G.Edit(ETactic::Focus,-1,0);
-    G.Edit(ETactic::Attack,-1,1);
-    G.Edit(ETactic::Guard,-1,2);
-    const int32 Points=G.Player.Points;
-    FMatch Early=G;
-    Early.Lock();
-    G.Advance(59.75);
-    TestTrue(TEXT("No effect while planning"), G.Player.Shield==0 && G.Player.Boost==0 &&
-        G.Bot.Health==24 && G.Player.Health==24 && G.Stage==EStage::Planning && G.NextDecision==60);
-    G.Advance(.25);
-    TestTrue(TEXT("Timeout locks both"), G.Stage==EStage::Playback && G.Plan==Early.Plan &&
-        !G.Opponent.IsEmpty() && G.Opponent==Early.Opponent);
-    TestFalse(TEXT("Locked against edits"),G.Edit(ETactic::Guard,-1,0));
-    G.ClearPlan();
-    TestEqual(TEXT("Locked against refunds"),G.Plan.Num(),3);
+    auto& P=G.Player;
+    P.Loss=42;
+    P.Wind=3;
+    TestEqual(TEXT("Luck cap"),P.Fortune(),15);
+    P.Deck={ECard::Bomb,ECard::Royal,ECard::KGuard,ECard::Castle,ECard::Straight,ECard::Bluff};
+    P.Rolls={20,20,1,1,20,1};
+    P.Budget=36;
+    P.Draft({0,1,3},0);
+    TestTrue(TEXT("Natural 20 fails"),P.Plan.Num()==3 && !P.Plan[1].Lucky);
+    TestTrue(TEXT("Lucky castle draws"),P.Hand.Contains(5));
+    P.Rolls[1]=1;
+    P.Draft({0,1},0);
+    G.Bot.Plan.Reset();
+    G.Stage=EStage::Playback;
+    G.Advance(1.8);
+    TestEqual(TEXT("Royal with luck and bomb"),G.Bot.Health,13);
+    TestTrue(TEXT("Exhausted"),P.Removed.Contains(ECard::Royal));
+    G.Advance(.7);
+    TestTrue(TEXT("New round without consumed"),G.Stage==EStage::Spin && !P.Deck.Contains(ECard::Royal) && P.Bombs==0 && P.Wind==0);
+    P.Instinct=true; P.InstinctStart=14; P.Loss=21;
+    TestEqual(TEXT("Only later losses count"),P.Fortune(),4);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoonMirrorsTest,"ItsHighNoon.Rules.Mirrors",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FNoonMirrorsTest::RunTest(const FString& Parameters)
+{
+    using namespace Noon;
+    for (int32 Seed=0; Seed<150; ++Seed)
+    {
+        FMatch G;
+        G.Start(Seed,Seed%2 ? EHero::Witch : EHero::King,Seed%3 ? EHero::Witch : EHero::King);
+        for (int32 R=0; R<4 && G.Stage!=EStage::Finished; ++R)
+        {
+            G.Advance(3);
+            auto& P=G.Player;
+            TestTrue(TEXT("Fresh round"),G.Stage==EStage::Planning && P.Hand.Num()==5 && P.Plan.IsEmpty());
+            G.Activate(P);
+            TestEqual(TEXT("Skill gated"),P.Ultimate,R==3);
+            TestEqual(TEXT("Points"),P.Budget,P.Wheel.Value()*(R==3?3:1));
+            for (int I=0; I<9; ++I)
+            {
+                for (int32 Slot : TArray<int32>(P.Hand))
+                    if (G.Edit(Slot,-1,P.Plan.Num())) break;
+                G.Advance(5);
+                TestTrue(TEXT("Revealed prefixes fit"),G.Bot.Revealed<=P.Plan.Num() && P.Revealed<=G.Bot.Plan.Num());
+            }
+            G.Choose(0);
+            G.Lock();
+            TestTrue(TEXT("No overspending"),P.Points>=0 && G.Bot.Points>=0);
+            G.Advance(FMath::Max(G.Count(),1)*G.BeatSeconds);
+        }
+        TestTrue(TEXT("Match ends"),G.Stage==EStage::Finished);
+    }
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoonSuppressionTest,"ItsHighNoon.Rules.Suppression",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FNoonSuppressionTest::RunTest(const FString& Parameters)
+{
+    using namespace Noon;
+    FMatch G;
+    G.Start(19,EHero::Witch,EHero::King);
+    G.Round=3;
+    G.Advance(3);
+    auto& B=G.Bot;
+    B.Reward=ECard::None;
+    B.Deck={ECard::Straight,ECard::KStrike,ECard::KStrike,ECard::KStrike,ECard::KGuard,ECard::Bluff};
+    B.Rolls={20,20,20,20,20,20};
+    B.Budget=21;
+    B.Draft({0,5,1,2,3},0);
+    G.Activate(G.Player);
+    FMatch NoTarget=G;
+    NoTarget.Lock();
+    TestTrue(TEXT("No manual choice keeps all actions"),NoTarget.Bot.Plan.Num()==5 && !NoTarget.Bot.Plan[0].Cancelled);
+    G.Choose(0);
+    G.Lock();
+    TestTrue(TEXT("Disable draw, prune dependent bluff"),B.Plan.Num()==4 && B.Plan[0].Cancelled && !B.OrderSlots().Contains(5));
+    TestEqual(TEXT("Cancelled straight still costs three"),B.Points,6);
+    TestEqual(TEXT("Cancel wind"),B.Wind,0);
+    FMatch AI;
+    AI.Start(91,EHero::King,EHero::Witch);
+    AI.Round=3;
+    AI.Advance(3);
+    AI.Player.Deck={ECard::KGuard,ECard::Bomb,ECard::KStrike};
+    AI.Player.Draft({0,1,2},0);
+    AI.Lock();
+    TestTrue(TEXT("AI prioritizes attack"),AI.Bot.Target==2 && AI.Player.Plan[2].Cancelled);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoonStatusTest,"ItsHighNoon.Rules.Status",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FNoonStatusTest::RunTest(const FString& Parameters)
+{
+    using namespace Noon;
+    FMatch G;
+    G.Start(10,EHero::King,EHero::King);
+    G.Advance(3);
+    G.Stage=EStage::Playback;
+    G.Player.Health=2;
+    G.Player.Joker=true;
+    G.Player.Plan={{ECard::Roulette,0,0,true},{ECard::Bomb},{ECard::KGuard}};
+    G.Bot.Plan={{ECard::KStrike},{ECard::Bluff},{ECard::KStrike}};
     G.Advance(.5);
-    TestEqual(TEXT("Focus first"),G.Player.Boost,5);
+    TestTrue(TEXT("Revive once"),G.Player.Health==7 && !G.Player.Joker && G.Player.Revived);
+    TestEqual(TEXT("Joker costs"),G.Player.Cost(ECard::Bluff),12);
+    TestEqual(TEXT("Lucky roulette"),G.Bot.Health,55);
     G.Advance(1.25);
-    TestEqual(TEXT("Attack second consumes focus"),G.Player.Boost,0);
-    TestEqual(TEXT("Guard before attack"),G.Bot.Health,18);
+    TestEqual(TEXT("Weak floors next hit"),G.Player.Health,6);
     G.Advance(1.25);
-    TestEqual(TEXT("Guard third"),G.Player.Shield,0);
-    TestEqual(TEXT("No second charge"),G.Player.Points,Points);
-    TestTrue(TEXT("AI plan stays fixed"),G.Opponent==Early.Opponent);
-    G.Advance((G.Count()*G.BeatSeconds)-3.);
-    TestTrue(TEXT("Next spin only after all cards"),G.Round==1 && G.Stage==EStage::Spin &&
-        G.Plan.IsEmpty() && G.Opponent.IsEmpty() && G.Player.Points==0 && G.Bot.Points==0);
-    return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoonFinishTest, "ItsHighNoon.Rules.Ending",
-    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FNoonFinishTest::RunTest(const FString& Parameters)
-{
-    using namespace Noon;
-    FMatch G;
-    G.Start(42);
-    G.Advance(3);
-    G.Player.Points=12;
-    G.Bot.Points=0;
-    for (int32 I=0; I<3; ++I)
-    {
-        G.Edit(ETactic::Focus,-1,G.Plan.Num());
-        G.Edit(ETactic::Attack,-1,G.Plan.Num());
-    }
-    G.Lock();
-    G.Advance(300);
-    TestTrue(TEXT("First round knockout"),G.Round==0 && G.Bot.Health==0 && G.Outcome==EOutcome::Win);
-    G.Start(42);
-    G.Advance(3);
-    G.Player.Health=1;
-    G.Lock();
-    G.Advance(30);
-    TestTrue(TEXT("Empty player plan still takes damage"),G.Round==0 && G.Outcome==EOutcome::Loss);
-    G.Start(75);
-    for (int32 R=0; R<3; ++R)
-    {
-        G.Advance(3);
-        G.Bot.Points=0;
-        G.Advance(60 + FMatch::BeatSeconds);
-    }
-    G.Advance(3);
-    TestTrue(TEXT("Final round triple"), G.Round==3 && G.Player.Points==3*G.Player.Wheel.Value()
-        && G.Bot.Points==3*G.Bot.Wheel.Value());
-    for (int32 Difference : { -1, 0, 1 })
-    {
-        FMatch Trial=G;
-        Trial.Bot.Points=0;
-        Trial.Player.Health=10+Difference;
-        Trial.Bot.Health=13;
-        Trial.Edit(ETactic::Attack,-1,0);
-        Trial.Advance(60);
-        TestTrue(TEXT("Fourth deadline is not the verdict"),Trial.Stage==EStage::Playback && Trial.Outcome==EOutcome::None);
-        Trial.Advance(1.25);
-        const auto Expected=Difference<0 ? EOutcome::Loss : (Difference==0 ? EOutcome::Draw : EOutcome::Win);
-        TestTrue(TEXT("Health comparison after final card"),Trial.Stage==EStage::Finished && Trial.Outcome==Expected);
-    }
+    TestTrue(TEXT("Double block"),G.Player.Shield==2 && G.Player.Health==6);
+    G.Player.Budget=36;
+    G.Player.Draft({},0);
+    FSide Witch;
+    Witch.Init(EHero::Witch);
+    Witch.Budget=30;
+    Witch.Lucid=true;
+    Witch.Deck={ECard::Omen,ECard::Echo,ECard::Nap,ECard::Record,ECard::Awake,ECard::Rem,ECard::Notes,ECard::WGuard};
+    Witch.Draft({0,2,4,1},6);
+    TestTrue(TEXT("Lucid and echo cap"),Witch.Dream==8 && Witch.Revealed==4 && Witch.Points==21);
+    Witch.Draft({0,2,4,1},2);
+    TestTrue(TEXT("Only actual reveals count"),Witch.Revealed==2 && Witch.Points==19);
     return true;
 }
 #endif
