@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
+#include "NoonMatch.h"
 #include "NoonGameMode.generated.h"
 
 UCLASS()
@@ -11,10 +12,15 @@ class ANoonGameMode : public AGameModeBase
     GENERATED_BODY()
 public:
     ANoonGameMode();
+    virtual void Tick(float DeltaSeconds) override;
+    Noon::FMatch Match;
+    void StartMatch();
+private:
+    TSharedPtr<struct FNoonAnnouncer> Announcer;
 };
 
 UCLASS()
-class ANoonPreviewHUD : public AHUD
+class ANoonHUD : public AHUD
 {
     GENERATED_BODY()
 public:
@@ -22,6 +28,5 @@ public:
     virtual void DrawHUD() override;
 
 private:
-    int32 PreviewIndex = 0;
     int32 LastCapture = 0;
 };

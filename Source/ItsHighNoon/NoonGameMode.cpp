@@ -37,18 +37,20 @@ namespace
 
 ANoonGameMode::ANoonGameMode()
 {
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = true;
     DefaultPawnClass = nullptr;
-    HUDClass = ANoonPreviewHUD::StaticClass();
+    HUDClass = ANoonHUD::StaticClass();
 }
 
-void ANoonPreviewHUD::BeginPlay()
+void ANoonHUD::BeginPlay()
 {
     Super::BeginPlay();
     PlayerOwner->bShowMouseCursor = true;
     PlayerOwner->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
 }
 
-void ANoonPreviewHUD::DrawHUD()
+void ANoonHUD::DrawHUD()
 {
     Super::DrawHUD();
     if (!Canvas || !PlayerOwner) return;
@@ -73,29 +75,51 @@ void ANoonPreviewHUD::DrawHUD()
     const bool bMouse = PlayerOwner->GetMousePosition(MouseX, MouseY);
     MouseX = (MouseX - Ox) / Scale;
     MouseY = (MouseY - Oy) / Scale;
-    const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
-    int32 Hover = INDEX_NONE;
-    for (int32 I = 0; I < Noon::PhaseCount; ++I)
+    using namespace Noon;
+    ANoonGameMode* Mode = GetWorld()->GetAuthGameMode<ANoonGameMode>();
+    if (!Mode) return;
+    auto& Game = Mode->Match;
+    const auto Over = [&](float X, float Y, float W, float H)
     {
-        if (bMouse && FMath::Abs(MouseX - (240 + 240 * I)) < 115 && MouseY > 548 && MouseY < 618)
-            Hover = I;
-        if (PlayerOwner->WasInputKeyJustPressed(Keys[I]) ||
-            (I == Hover && PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton)))
-            PreviewIndex = I;
+        return bMouse && FMath::Abs(MouseX - X) < W / 2 && FMath::Abs(MouseY - Y) < H / 2;
+    };
+    const bool Click = PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton);
+    if (Game.Stage == EStage::Ready || Game.Stage == EStage::Finished)
+    {
+        if ((Click && Over(600, 557, 340, 66)) || PlayerOwner->WasInputKeyJustPressed(EKeys::Enter))
+            Mode->StartMatch();
+    }
+    else if (Game.Stage == EStage::Live)
+    {
+        const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three };
+        for (int32 I = 0; I < UE_ARRAY_COUNT(Moves); ++I)
+            if ((Click && Over(284 + 316 * I, 555, 296, 134)) || PlayerOwner->WasInputKeyJustPressed(Keys[I]))
+                Game.Play(Moves[I].Action);
     }
 
 #if !UE_BUILD_SHIPPING
-    if (FParse::Param(FCommandLine::Get(), TEXT("NoonCapturePhases")))
+    if (FParse::Param(FCommandLine::Get(), TEXT("NoonCaptureMatch")))
     {
-        const int32 Frame = FMath::FloorToInt(GetWorld()->GetTimeSeconds() * 2.f);
-        if (Frame > 0 && Frame <= Noon::PhaseCount && LastCapture != Frame)
+        // Scripted playthrough for visual regression checks, using the same clock and actions.
+        const float Seconds = GetWorld()->GetTimeSeconds();
+        constexpr float Times[] = { .2f, .55f, 2.1f, 3.42f, 3.72f, 5.4f, 8.8f, 9.2f, 9.6f, 10.f, 10.4f };
+        if (LastCapture < UE_ARRAY_COUNT(Times) && Seconds >= Times[LastCapture])
         {
-            LastCapture = Frame;
-            PreviewIndex = Frame - 1;
-            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Noon%d.png"), Frame), false, false);
+            ++LastCapture;
+            if (LastCapture == 2) Game.Start(842);
+            if (LastCapture == 6) Game.Play(ETactic::Attack);
+            if (LastCapture == 7) while (Game.Player.Points > 1 && Game.Play(ETactic::Guard)) {}
+            if (LastCapture == 8 || LastCapture == 9 || LastCapture == 10)
+            {
+                Game.Advance(FMatch::RoundSeconds - Game.Elapsed + FMatch::SpinSeconds + 1.5);
+                if (LastCapture != 10) while (Game.Player.Points > 1 && Game.Play(ETactic::Guard)) {}
+            }
+            if (LastCapture == 11) Game.Advance(61);
+            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Match%02d.png"), LastCapture), false, false);
         }
     }
 #endif
+    const int32 PreviewIndex = Game.Round;
     const FLight& Light = Lights[PreviewIndex];
     const FLinearColor Sky = Ink(Light.Sky), Horizon = Ink(Light.Horizon);
     const FLinearColor Disc = Ink(Light.Disc), Ridge = Ink(Light.Ridge), Ground = Ink(Light.Ground);
@@ -155,16 +179,154 @@ void ANoonPreviewHUD::DrawHUD()
     Cactus(1089, 323, .85f);
     Cactus(905, 402, .5f);
     Rect(0, 500, 1200, 175, Ground);
-    Label(TEXT("It‘sHighNoon"), 163, 55, 42, Cream);
-    Label(FString::Printf(TEXT("0%d   /   04"), PreviewIndex + 1), 1090, 55, 27, Cream);
-    Label(Noon::Name(Noon::Order[PreviewIndex]), 600, 503, 44, Cream);
-    for (int32 I = 0; I < Noon::PhaseCount; ++I)
+    const FLinearColor Dark = Ink(TEXT("201926")), Copper = Ink(TEXT("BA7146"));
+    const FLinearColor Mint = Ink(TEXT("83DACA")), Coral = Ink(TEXT("FF9471"));
+    const auto Box = [&](float X, float Y, float W, float H, FLinearColor Color)
     {
-        const float X = 240.f + 240 * I;
-        const bool Selected = PreviewIndex == I;
-        Rect(X - 115, 548, 230, 70, Selected ? Gold : FMath::Lerp(Ground, Cream, Hover == I ? .18f : .045f));
-        Label(FString::Printf(TEXT("%d    %s"), I + 1, Noon::Name(Noon::Order[I])),
-              X, 582, 27, Selected ? Ground : Cream);
+        Rect(X - W/2 + 5, Y - H/2, W-10, H, Color);
+        Rect(X - W/2, Y - H/2 + 5, W, H-10, Color);
+    };
+    const auto Dot = [&](float X, float Y, int32 R, FLinearColor Color)
+    {
+        for (int32 Row = -R; Row < R; ++Row)
+        {
+            const float Half = FMath::Sqrt(float(R*R) - FMath::Square(Row + .5f));
+            Rect(X - Half, Y + Row, 2*Half, 1.1f, Color);
+        }
+    };
+    const auto Text = [&](int32 Number) { return FString::FromInt(Number); };
+    const bool Live = Game.Stage == EStage::Live;
+    const bool Spinning = Game.Stage == EStage::Spin;
+    const bool Ready = Game.Stage == EStage::Ready;
+    const bool Finished = Game.Stage == EStage::Finished;
+    const float T = float(Game.Elapsed);
+    if (Ready || Finished)
+    {
+        Rect(0, 0, 1200, 675, FLinearColor(.025f, .01f, .022f, .24f));
+        Label(Ready ? TEXT("黄 昏   /   子 午   /   黎 明   /   午 时 已 到") : Name(Order[Game.Round]), 600, 86, 26, Cream);
+        const FString Result = Game.Outcome == EOutcome::Win ? TEXT("胜 利") :
+            (Game.Outcome == EOutcome::Loss ? TEXT("落 败") : TEXT("平 局"));
+        const FString Title = Ready ? FString(TEXT("It‘sHighNoon")) : Result;
+        Label(Title, 604, 200, 112, Dark);
+        Label(Title, 600, 195, 112, Cream);
+        Box(600, 304, 460, 54, Dark);
+        Label(Ready ? TEXT("单人对决     /     四回合     /     每轮 60 秒") :
+            FString::Printf(TEXT("你的生命  %d      对手生命  %d"), Game.Player.Health, Game.Bot.Health), 600, 303, 24, Cream);
+        Label(Ready ? TEXT("每轮重抽 7 – 12 点，午时点数翻至三倍") : Game.Notice, 600, 485, 24, Cream);
+        Box(600, 557, 340, 66, Over(600, 557, 340, 66) ? Cream : Gold);
+        Label(Ready ? TEXT("开始对决") : TEXT("再来一局"), 600, 555, 32, Dark);
+        Label(TEXT("测试牌组    /    点击按钮或按 Enter"), 600, 630, 20, Cream);
+        return;
     }
-    Label(TEXT("时段预览     /     点击切换或按数字键 1 – 4"), 600, 646, 18, Cream);
+
+    const auto SidePanel = [&](const FSide& Side, float X, const TCHAR* Title, FLinearColor Color)
+    {
+        Box(X, 83, 396, 116, Dark);
+        Label(Title, X - 151, 57, 26, Color);
+        Label(FString::Printf(TEXT("生命   %d / %d"), Side.Health, FSide::MaxHealth), X - 44, 57, 23, Cream);
+        Rect(X - 173, 80, 230, 7, Ground);
+        Rect(X - 173, 80, 230.f * Side.Health / FSide::MaxHealth, 7, Color);
+        Label(FString::Printf(TEXT("护盾  %d     蓄力  +%d"), Side.Shield, Side.Boost), X - 89, 111, 20, Cream);
+        Rect(X + 80, 44, 1, 78, Copper);
+        Label(Spinning ? TEXT("?") : Text(Side.Points), X + 138, 65, 48, Gold);
+        Label(TEXT("点数"), X + 138, 109, 19, Cream);
+    };
+    SidePanel(Game.Player, 226, TEXT("你"), Mint);
+    SidePanel(Game.Bot, 974, TEXT("对手"), Coral);
+    Box(600, 83, 246, 116, Dark);
+    Label(FString::Printf(TEXT("%02d    %s"), Game.Round+1, Name(Order[Game.Round])), 600, 54, 25, Gold);
+    const int32 Remaining = FMath::CeilToInt(FMatch::RoundSeconds - Game.Elapsed);
+    Label(Spinning ? TEXT("抽取点数") : FString::Printf(TEXT("%02d:%02d"), Remaining / 60, Remaining % 60),
+          600, 102, 39, Live && Remaining <= 10 ? Coral : Cream);
+    if (Live) Rect(482, 132, 236 * (1 - T / 60), 4, Gold);
+
+    if (Spinning || T < .86f)
+    {
+        const auto Wheel = [&](const FWheel& W, float X, FLinearColor Tint)
+        {
+            const float Y = 305;
+            const float Progress = Spinning ? FMath::Clamp((T - .75f) / 1.99f, 0.f, 1.f) : 1.f;
+            const float Turn = 1.f - FMath::Pow(1.f - Progress, 3.f);
+            const float Angle = (12 - W.Selected) * Turn * UE_PI / 3.f;
+            Dot(X, Y + 8, 134, Dark);
+            Dot(X, Y, 133, Gold);
+            Dot(X, Y, 129, Copper);
+            Dot(X, Y, 121, Dark);
+            Dot(X, Y, 44, Copper);
+            Dot(X, Y, 40, Ground);
+            Label(Live ? Text(W.Value() * Game.Multiplier()) : (Game.Multiplier() == 3 ? TEXT("×3") : TEXT("×1")),
+                X, Y, 37, Gold);
+            for (int32 I = 0; I < FWheel::Count; ++I)
+            {
+                const float A = Angle + I * UE_PI / 3.f;
+                const float Px = X + 83 * FMath::Sin(A), Py = Y - 83 * FMath::Cos(A);
+                const bool Picked = Progress >= 1 && I == W.Selected;
+                Dot(Px, Py, 34, Picked ? Tint : Copper);
+                Dot(Px, Py, 30, Ground);
+                const float Load = Spinning ? FMath::Clamp((T - I*.11f) / .18f, 0.f, 1.f) : 1.f;
+                if (Load <= 0) continue;
+                const float Offset = (1-Load) * 32;
+                Dot(Px, Py - Offset, 27, Picked ? Tint : Gold);
+                Dot(Px, Py - Offset, 24, Copper);
+                Dot(Px, Py - Offset, 22, Picked ? Tint : Cream);
+                Label(Text(W.Marks[I]), Px, Py - Offset, 27, Dark);
+            }
+            for (int32 I = 0; I < 15; ++I) Rect(X - 15 + I, 163 + I, 30 - 2*I, 1.3f, Tint);
+            if (Live && T < .32f)
+            {
+                for (int32 J = 0; J < 14; ++J)
+                {
+                    const float A = J * 2 * UE_PI / 14;
+                    const float R = 136 + 100*T;
+                    const float L = R + 34 * (1 - T/.32f);
+                    DrawLine(Ox + (X + R*FMath::Sin(A))*Scale, Oy + (Y + R*FMath::Cos(A))*Scale,
+                        Ox + (X + L*FMath::Sin(A))*Scale, Oy + (Y + L*FMath::Cos(A))*Scale, Gold, 4 * Scale);
+                }
+            }
+        };
+        Wheel(Game.Player.Wheel, 286, Mint);
+        Wheel(Game.Bot.Wheel, 914, Coral);
+        Label(TEXT("VS"), 600, 309, 56, Dark);
+        Label(TEXT("VS"), 600, 306, 56, Cream);
+        if (Spinning)
+        {
+            Label(Game.Multiplier() == 3 ? TEXT("决胜轮    /    抽取点数 × 3") : TEXT("双方独立抽取 7 – 12 点"), 600, 518, 32, Gold);
+            Label(TEXT("点数揭晓后立即开局，演出不占用对战时间"), 600, 573, 22, Cream);
+            Rect(400, 620, 400, 4, Dark);
+            Rect(400, 620, 400 * T / FMatch::SpinSeconds, 4, Gold);
+            return;
+        }
+    }
+    if (T >= .86f)
+    {
+        Box(600, 212, 322, 46, Dark);
+        Label(FString::Printf(TEXT("对手决策    %d 秒后"), FMath::CeilToInt(Game.NextDecision - Game.Elapsed)), 600, 211, 22, Cream);
+        if (Game.NextDecision >= FMatch::RoundSeconds)
+        {
+            Box(600, 212, 322, 46, Dark);
+            Label(TEXT("本轮对手不再主动进攻"), 600, 211, 22, Cream);
+        }
+    }
+    Box(600, 450, 576, 46, Dark);
+    Label(T < .86f ? FString::Printf(TEXT("你  %d 点       对手  %d 点"), Game.Player.Wheel.Value()*Game.Multiplier(),
+        Game.Bot.Wheel.Value()*Game.Multiplier()) : Game.Notice, 600, 449, 24, Cream);
+    const FLinearColor Colors[] = { Coral, Mint, Gold };
+    for (int32 I = 0; I < UE_ARRAY_COUNT(Moves); ++I)
+    {
+        const float X = 284 + 316 * I;
+        const auto& Move = Moves[I];
+        const bool Allowed = Game.CanPlay(Move.Action);
+        const bool Hot = Over(X, 555, 296, 134) && Allowed;
+        const auto Edge = Allowed ? Colors[I] : Ink(TEXT("908084"));
+        Box(X, 555, 296, 134, Edge);
+        Box(X, 555, 290, 128, Hot ? Ground : Dark);
+        Label(Text(I+1), X - 115, 520, 22, Edge);
+        Label(Move.Title, X, 532, 36, Edge);
+        Dot(X + 107, 524, 22, Edge);
+        Label(Text(Move.Cost), X + 107, 524, 26, Dark);
+        FString Info = Move.Detail;
+        if (!Allowed) Info = Game.Player.Points < Move.Cost ? TEXT("点数不足") : TEXT("已蓄力");
+        Label(Info, X, 586, 23, Allowed ? Cream : Edge);
+    }
+    Label(TEXT("测试牌组    /    点击或按 1 – 3 出牌    /    余点不保留"), 600, 648, 19, Cream);
 }

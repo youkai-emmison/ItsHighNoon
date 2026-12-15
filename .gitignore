@@ -9,3 +9,4 @@ Saved/
 *.slnx
 *.VC.db
 *.user
+Build/Windows/FileOpenOrder/*.log
