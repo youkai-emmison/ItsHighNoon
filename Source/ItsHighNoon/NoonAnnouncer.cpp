@@ -50,6 +50,7 @@ struct FNoonAnnouncer
 void ANoonGameMode::ReturnHome()
 {
     if (Announcer) Announcer->Stop();
+    EyeRemaining = MistTime = 0;
     Match = Noon::FMatch{};
 }
 
@@ -58,13 +59,32 @@ void ANoonGameMode::StartMatch(Noon::EHero Human, Noon::EHero Rival)
     if (!Announcer && !FParse::Param(FCommandLine::Get(), TEXT("NoSound")))
         Announcer = MakeShared<FNoonAnnouncer>();
     Match.Start(FMath::Rand(),Human,Rival);
+    EyeRemaining = MistTime = 0;
+}
+
+bool ANoonGameMode::HasMist() const
+{
+    return Match.LocalUltimate()==Noon::ECard::Sleep;
+}
+
+void ANoonGameMode::BeginAwakening()
+{
+    if (HasMist() && MistTime==0 && EyeRemaining==0) EyeRemaining=EyeSeconds;
 }
 
 void ANoonGameMode::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (EyeRemaining>0)
+    {
+        const float Step=FMath::Min(DeltaSeconds,EyeRemaining);
+        EyeRemaining-=Step;
+        DeltaSeconds-=Step;
+    }
+    const bool HadMist=HasMist();
+    if (HadMist) MistTime+=DeltaSeconds;
     const auto Before = Match.Stage;
     Match.Advance(DeltaSeconds);
     if (Before == Noon::EStage::Spin && Match.Stage == Noon::EStage::Planning && Announcer)
-        Announcer->Speak(Match.Player.Budget, Match.Bot.Budget);
+        Announcer->Speak(Match.Player().Budget, Match.Bot().Budget);
 }

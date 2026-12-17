@@ -15,6 +15,12 @@ public:
     ANoonGameMode();
     virtual void Tick(float DeltaSeconds) override;
     Noon::FMatch Match;
+    // Pause simulation during the eyelid transition, including the planning clock.
+    static constexpr float EyeSeconds = 1.12f;
+    float EyeRemaining = 0;
+    float MistTime = 0;
+    bool HasMist() const;
+    void BeginAwakening();
     void StartMatch(Noon::EHero Human, Noon::EHero Rival);
     void ReturnHome();
 private:
@@ -38,4 +44,6 @@ private:
     int32 LastCapture = 0;
     UPROPERTY(Transient)
     TObjectPtr<UTexture2D> Duelists;
+    UPROPERTY(Transient)
+    TObjectPtr<UTexture2D> FlashMask;
 };

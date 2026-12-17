@@ -77,6 +77,12 @@ namespace Noon
         return Deck;
     }
 
+    inline bool HasDrawEffect(ECard Id)
+    {
+        return Id==ECard::Straight || Id==ECard::Castle || Id==ECard::Omen ||
+               Id==ECard::Record || Id==ECard::Rem || Id==ECard::Echo;
+    }
+
     inline int32 DreamGain(ECard Id)
     {
         switch (Id)

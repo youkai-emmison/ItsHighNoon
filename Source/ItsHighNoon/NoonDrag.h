@@ -39,11 +39,17 @@ namespace Noon
             Cancel();
             if (Game.Stage != EStage::Planning) return;
             Round = Game.Round;
-            const auto& P = Game.Player;
+            const auto& P = Game.Player();
             Source = Hit(P.Plan.Num(), X, Y);
             if (Source != INDEX_NONE)
             {
-                if (Source < Game.Bot.Revealed) { Game.Notice=TEXT("对手已揭示，无法移动"); return; }
+                if (P.Plan[Source].DrawLocked())
+                {
+                    Game.Notice=TEXT("抽牌已锁定，不能撤回或移动");
+                    Cancel();
+                    return;
+                }
+                if (Source < Game.Bot().Revealed) { Game.Notice=TEXT("对手已揭示，无法移动"); return; }
                 Held = P.Plan[Source].Slot;
             }
             else
@@ -62,7 +68,7 @@ namespace Noon
             {
                 if (InRow(X,Y))
                 {
-                    int32 Position = Gap(Game.Player.Plan.Num(), X);
+                    int32 Position = Gap(Game.Player().Plan.Num(), X);
                     if (Source != INDEX_NONE && Position > Source) --Position;
                     Game.Edit(Held, Source, Position);
                 }

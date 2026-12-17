@@ -3,6 +3,7 @@
 #include "NoonStage.h"
 #include "Engine/Texture2D.h"
 #include "ImageUtils.h"
+#include "ImageCore.h"
 #include "Engine/Canvas.h"
 #include "CanvasItem.h"
 #include "Engine/Font.h"
@@ -51,8 +52,15 @@ ANoonGameMode::ANoonGameMode()
 void ANoonHUD::BeginPlay()
 {
     Super::BeginPlay();
-    Duelists = FImageUtils::ImportFileAsTexture2D(FPaths::ProjectContentDir() / TEXT("DuelArt/Duelists.png"));
-    ensureMsgf(Duelists, TEXT("Duelist atlas not staged"));
+    FImage Atlas;
+    if (FImageUtils::LoadImage(*(FPaths::ProjectContentDir() / TEXT("DuelArt/Duelists.png")),Atlas))
+    {
+        Atlas.ChangeFormat(ERawImageFormat::BGRA8,EGammaSpace::sRGB);
+        Duelists=FImageUtils::CreateTexture2DFromImage(Atlas);
+        for (FColor& Pixel : Atlas.AsBGRA8()) Pixel.R=Pixel.G=Pixel.B=255;
+        FlashMask=FImageUtils::CreateTexture2DFromImage(Atlas);
+    }
+    ensureMsgf(Duelists && FlashMask, TEXT("Duelist atlas not staged"));
     PlayerOwner->bShowMouseCursor = true;
     PlayerOwner->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
 }
@@ -117,23 +125,24 @@ void ANoonHUD::DrawHUD()
                 Mode->StartMatch(Human,Rival);
         }
     }
-    else if (Game.Stage == EStage::Planning)
+    else if (Game.Stage == EStage::Planning && Mode->EyeRemaining<=0 && Game.WheelRemaining<=0)
     {
+        const bool HadMist=Mode->HasMist();
         const bool bRight = PlayerOwner->WasInputKeyJustPressed(EKeys::RightMouseButton);
         if (!bMouse || (bRight && Drag.Active())) Drag.Cancel();
         else if (bRight)
         {
-            const int32 Index = FDrag::Hit(Game.Player.Plan.Num(),MouseX,MouseY);
+            const int32 Index = FDrag::Hit(Game.Player().Plan.Num(),MouseX,MouseY);
             if (Index!=INDEX_NONE) Game.Edit(INDEX_NONE,Index,INDEX_NONE);
         }
         else if (Click && Over(1037,609,250,45)) Game.Lock();
         else if (Click && Over(1037,566,250,31)) Game.ClearPlan();
-        else if (Click && Over(1037,531,250,34)) Game.Activate(Game.Player);
+        else if (Click && Over(1037,531,250,34)) { Drag.Cancel(); Game.Activate(Game.Player()); }
         else
         {
             if (Click)
             {
-                if (Game.Player.Ultimate && Game.Player.Hero==EHero::Witch)
+                if (Game.Player().Ultimate && Game.Player().Hero==EHero::Witch)
                     for (int32 I=0; I<3; ++I)
                         if (Over(KnownX(I),KnownY(I),146,39)) Game.Choose(I);
                 Drag.Press(Game, MouseX, MouseY);
@@ -141,10 +150,142 @@ void ANoonHUD::DrawHUD()
             if (PlayerOwner->WasInputKeyJustReleased(EKeys::LeftMouseButton)) Drag.Release(Game,MouseX,MouseY);
             else if (!PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton)) Drag.Cancel();
         }
+        if (!HadMist && Mode->HasMist()) { Drag.Cancel(); Mode->BeginAwakening(); }
     }
     if (Game.Stage != EStage::Planning) Drag.Cancel();
 
 #if !UE_BUILD_SHIPPING
+    if(FParse::Param(FCommandLine::Get(),TEXT("NoonDrawCheck")))
+    {
+        const int Frame=LastCapture++-12;
+        if(Frame>=4)
+        {
+            UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
+            return;
+        }
+        if(Frame>=0)
+        {
+            Game.Start(37,EHero::Witch,EHero::King);
+            Game.Advance(4.);
+            auto& User=Game.Player();
+            User.Budget=12;
+            User.Deck={ECard::WStrike,ECard::WGuard,ECard::Rem,ECard::Awake,ECard::Meditation};
+            User.Draft({},Game.Bot().Plan.Num());
+            for(int I=0;I<5;++I) Game.Edit(I,INDEX_NONE,I);
+            if(Frame>=1) Game.Edit(INDEX_NONE,0,1);
+            if(Frame==1) Game.Edit(INDEX_NONE,1,INDEX_NONE);
+            if(Frame==2) Game.ClearPlan();
+            if(Frame==3) Game.Lock();
+            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("DrawCheck%d.png"),Frame),false,false);
+        }
+    }
+    // Compare AI-only ultimates and the same match with a local ultimate, for every pairing.
+    if(FParse::Param(FCommandLine::Get(),TEXT("NoonPerspectiveCheck")))
+    {
+        const int Case=LastCapture++-12;
+        if(Case>=8)
+        {
+            UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
+            return;
+        }
+        if(Case>=0)
+        {
+            Mode->ReturnHome();
+            Game.Start(37,Case&2?EHero::Witch:EHero::King,Case&1?EHero::Witch:EHero::King);
+            Game.Round=3;
+            Game.Advance(4.);
+            if(Case>=4)
+            {
+                Game.Activate(Game.Player());
+                Game.Advance(4.);
+                if(Mode->HasMist()) Mode->MistTime=1.f;
+            }
+            Game.Lock();
+            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Perspective%d.png"),Case),false,false);
+        }
+    }
+    const bool KingMovie=FParse::Param(FCommandLine::Get(),TEXT("NoonKingReel"));
+    if(KingMovie || FParse::Param(FCommandLine::Get(),TEXT("NoonKingCheck")))
+    {
+        const int Frame=LastCapture++ - 12;
+        constexpr double Samples[]={.4,2.53,3.78,4.45,5.64,6.94,8.48,9.89,10.38,10.53,10.73,13.16,
+            15.6,16.66,17.03,17.33,19.29,22.34,23.19,24.09,26.89,28.98,2.49,2.49,3.45,3.45};
+        if(Frame>=(KingMovie?882:int32(UE_ARRAY_COUNT(Samples))))
+        {
+            UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
+            return;
+        }
+        if(Frame>=0)
+        {
+            const double Seconds=KingMovie?Frame/30.:Samples[Frame];
+            const ECard Prize=KingMovie || Frame<22 ? ECard::Joker : Frame%2 ? ECard::Bomb : ECard::Straight;
+            Game.Start(31,EHero::King,EHero::King);
+            Game.Round=3;
+            Game.Advance(4);
+            Game.Player().Health=2;
+            Game.Player().Ultimate=true;
+            auto& King=static_cast<FKingCharacter&>(Game.Player());
+            King.Reward=Prize;
+            King.Joker=Prize==ECard::Joker;
+            if(!King.Joker) Game.Player().Badges.Add(Prize);
+            Game.WheelRemaining=FMatch::WheelSeconds;
+            Game.Advance(FMath::Min(4.,Seconds));
+            if(Seconds>=4)
+            {
+                Game.Stage=EStage::Playback;
+                Game.Player().Plan={{ECard::Straight},{ECard::Bomb},{ECard::KStrike,0,0,true},{ECard::Bluff},
+                    {ECard::AllIn},{ECard::Royal},{ECard::Roulette,0,0,true},{ECard::Castle},{ECard::KGuard}};
+                Game.Bot().Plan={{ECard::KGuard},{ECard::Straight},{ECard::KGuard},{ECard::KGuard},
+                    {ECard::Castle},{ECard::KGuard},{ECard::KStrike},{ECard::KStrike}};
+                Game.Player().Points=Game.Bot().Points=0;
+                Game.BeginBeat();
+                Game.Advance(Seconds-4);
+            }
+            const FString Path=KingMovie?FString::Printf(TEXT("KingFilm%04d.png"),Frame):FString::Printf(TEXT("KingFx%02d.png"),Frame);
+            FScreenshotRequest::RequestScreenshot(Path,false,false);
+        }
+    }
+    // Deterministic stage lighting and beats for visual regression and a 30 fps preview.
+    const bool Reel=FParse::Param(FCommandLine::Get(),TEXT("NoonVfxReel"));
+    if (Reel || FParse::Param(FCommandLine::Get(),TEXT("NoonVfxCheck")))
+    {
+        const int32 Frame=LastCapture++ - 12;
+        constexpr double Samples[]={.04,.39,.83,1.54,2.28,2.48,2.62,3.55,3.76,3.95,4.60,4.80,5.10,5.93,6.40,7.27,8.70,9.65,
+            2.35,3.82,4.8,6.3,7.37,8.92};
+        if (Frame>=(Reel?531:int32(UE_ARRAY_COUNT(Samples))))
+        {
+            UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
+            return;
+        }
+        if (Frame>=0)
+        {
+            const double Time=Reel ? Frame/30. : Samples[Frame]+(Samples[Frame]>=2?1.25*FMath::FloorToDouble((Samples[Frame]-2)/1.25):0);
+            const bool Reverse=!Reel && Frame>=18;
+            Game.Start(49,EHero::Witch,Reverse?EHero::Witch:EHero::King);
+            Game.Round=3;
+            Game.Advance(4.);
+            Game.Player().Plan={{ECard::WStrike},{ECard::Nap},{ECard::Rem},{ECard::Notes},{ECard::WGuard},{ECard::Lucid}};
+            Game.Bot().Plan={{ECard::Straight},{ECard::Bluff},{ECard::KGuard},{ECard::KStrike},{ECard::Castle},{ECard::KStrike}};
+            Game.Player().Hand.Reset();
+            Game.Player().Ultimate=true;
+            Game.Player().Revealed=Game.Bot().Plan.Num();
+            Game.Player().Points=Game.Bot().Points=0;
+            static_cast<FWitchCharacter&>(Game.Player()).Dream=4;
+            Mode->EyeRemaining=FMath::Max(0.f,Mode->EyeSeconds-float(Time));
+            Mode->MistTime=FMath::Max(0.f,float(Time)-Mode->EyeSeconds);
+            if(Time>=2)
+            {
+                Game.Stage=EStage::Playback;
+                Game.Elapsed=0;
+                if(Reverse)
+                    Game.Bot().Plan={{ECard::Meditation,0,1},{ECard::Omen},{ECard::Awake},
+                        {ECard::Record},{ECard::Echo},{ECard::WakeUp}};
+                Game.Advance(Time-2);
+            }
+            const FString Path=Reel?FString::Printf(TEXT("Reel%04d.png"),Frame):FString::Printf(TEXT("Vfx%02d.png"),Frame);
+            FScreenshotRequest::RequestScreenshot(Path,false,false);
+        }
+    }
     if (FParse::Param(FCommandLine::Get(),TEXT("NoonEscapeCheck")))
     {
         // Drive the controller's real press/repeat/release path in standalone regression runs.
@@ -161,7 +302,7 @@ void ANoonHUD::DrawHUD()
             {
                 Game.Start(42,Human,Rival);
                 if (Case>=1) Game.Advance(4.);
-                if (Case==1) { Drag.Held=Game.Player.Hand[0]; Drag.Round=Game.Round; }
+                if (Case==1) { Drag.Held=Game.Player().Hand[0]; Drag.Round=Game.Round; }
                 if (Case==2) Game.Lock();
                 if (Case==3) Game.Advance(500.);
             }
@@ -172,7 +313,7 @@ void ANoonHUD::DrawHUD()
         if (Frame%6==5)
         {
             const bool Home = Game.Stage==EStage::Ready && BookTab==INDEX_NONE && !Drag.Active()
-                && Game.Player.Hand.IsEmpty() && Game.Bot.Plan.IsEmpty() && Game.Elapsed==0.;
+                && Game.Player().Hand.IsEmpty() && Game.Bot().Plan.IsEmpty() && Game.Elapsed==0.;
             UE_LOG(LogTemp,Display,TEXT("NoonEscapeCheck case %d home=%d"),Case,int32(Home));
         }
         if (Frame==30) Send(IE_Pressed);
@@ -191,10 +332,10 @@ void ANoonHUD::DrawHUD()
             }
             if (Page==3 || Page==7 || Page==9)
             {
-                if (Page==7) { Game.Activate(Game.Player); Game.Choose(0); }
+                if (Page==7) { Game.Activate(Game.Player()); Game.Choose(0); }
                 for (int32 I=0; I<4; ++I)
                 {
-                    const auto& P=Game.Player;
+                    const auto& P=Game.Player();
                     const int32 H=P.Hand.IndexOfByPredicate([&](int32 Slot)
                     {
                         return P.Cost(P.Deck[Slot])<=P.Points && (Page!=9 || DreamGain(P.Deck[Slot])>0);
@@ -210,7 +351,7 @@ void ANoonHUD::DrawHUD()
                 Game.Start(15,EHero::King,EHero::King);
                 Game.Round=3;
                 Game.Advance(4.);
-                Game.Activate(Game.Player);
+                Game.Activate(Game.Player());
             }
             FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Heroes%02d.png"),Page),false,false);
         }
@@ -379,7 +520,7 @@ void ANoonHUD::DrawHUD()
         Label(Title, 600, 195, 112, Cream);
         Box(600, 304, 460, 54, Dark);
         Label(Ready ? TEXT("单人对决     /     四回合     /     排牌 60 秒") :
-            FString::Printf(TEXT("你的生命  %d      对手生命  %d"), Game.Player.Health, Game.Bot.Health), 600, 303, 24, Cream);
+            FString::Printf(TEXT("你的生命  %d      对手生命  %d"), Game.Player().Health, Game.Bot().Health), 600, 303, 24, Cream);
         Label(Ready ? TEXT("每轮重抽 7 – 12 点，午时点数翻至三倍") : Game.Notice, 600, 485, 24, Cream);
         Box(600, 557, 340, 66, Over(600, 557, 340, 66) ? Cream : Gold);
         Label(Ready ? TEXT("开始对决") : TEXT("再来一局"), 600, 555, 32, Dark);
@@ -400,10 +541,22 @@ void ANoonHUD::DrawHUD()
     }
 
     const FStageView View{ Canvas, Ox, Oy, Scale };
-    const bool ShowStage = Playing || (Live && T >= .86f);
+    // Keep the new hand and status indicators concealed until the pointer stops.
+    if(Game.LocalUltimate()==ECard::Abyss && Game.WheelRemaining>0)
+    {
+        View.DrawCasino(Game);
+        return;
+    }
+    const auto DrawMist=[&]()
+    {
+        if (Game.LocalUltimate()==ECard::Abyss) View.DrawCasino(Game);
+        if (Mode->HasMist()) View.DrawAwakening(1-Mode->EyeRemaining/Mode->EyeSeconds,Mode->MistTime);
+    };
+    const bool ShowStage = Playing || (Live && (T >= .86f || Mode->HasMist() || Game.Player().Ultimate));
     if (ShowStage)
     {
         View.DrawFloor(Order[Game.Round], Ground, Horizon);
+        if (Playing) View.DrawCombat(Game,true);
         if (Duelists)
         {
             // Equal atlas cells, each positioned by the midpoint between the boot soles.
@@ -414,50 +567,51 @@ void ANoonHUD::DrawHUD()
                 const float Foot=Witch ? .453f : .466f;
                 const float Pivot=Flip ? 1.f-Foot : Foot;
                 const float CellU=(Witch ? 0.f : .5f)+(Flip ? .5f : 0.f);
-                const float X = Center - Size * Pivot;
+                const FPose Pose=CombatPose(Game,bLeft);
+                const float X = Center + Pose.Offset - Size * Pivot;
                 const float Y = 424 - Size * .985f;
                 DrawTexture(Duelists, Ox+X*Scale, Oy+Y*Scale, Size*Scale, Size*Scale,
                     CellU, 0, Flip ? -.5f : .5f, 1, FLinearColor::White, BLEND_Translucent);
+                if (FlashMask && Pose.Flash>0)
+                    DrawTexture(FlashMask,Ox+X*Scale,Oy+Y*Scale,Size*Scale,Size*Scale,
+                        CellU,0,Flip ? -.5f : .5f,1,FLinearColor(1,1,1,Pose.Flash),BLEND_Translucent);
             };
-            Place(265,true,Game.Player.Hero,265);
-            Place(935,false,Game.Bot.Hero,265);
+            Place(265,true,Game.Player().Hero,265);
+            Place(935,false,Game.Bot().Hero,265);
         }
+        if (Playing) View.DrawCombat(Game,false);
+        View.DrawKing(Game);
     }
     if (Live) View.DrawFuse(Game.Elapsed, FMatch::RoundSeconds);
 
-    const auto SidePanel = [&](const FSide& Side, float X, const TCHAR* Title, FLinearColor Color)
+    const auto SidePanel = [&](const FCharacter& Side, float X, const TCHAR* Title, FLinearColor Color)
     {
-        Box(X,102,396,96,Dark);
-        Label(FString::Printf(TEXT("%s  ·  %s"),Title,HeroName(Side.Hero)),X-123,79,21,Color);
-        Label(FString::Printf(TEXT("%d / %d"),Side.Health,Life(Side.Hero)),X+8,79,21,Cream);
-        Rect(X-173,97,230,7,Ground);
-        Rect(X-173,97,230.f*Side.Health/Life(Side.Hero),7,Color);
-        const bool IsHuman=&Side==&Game.Player;
+        const bool Pending=Side.Reviving && T<FMatch::BeatSeconds+.96;
+        const int32 HP=Pending?0:Side.Health;
+        Box(X,88,396,88,Dark);
+        Label(FString::Printf(TEXT("%s  ·  %s"),Title,HeroName(Side.Hero)),X-123,66,21,Color);
+        Label(FString::Printf(TEXT("%d / %d"),HP,Side.MaxHealth),X+8,66,21,Cream);
+        Rect(X-173,84,230,7,Ground);
+        Rect(X-173,84,230.f*HP/Side.MaxHealth,7,Color);
+        const bool IsHuman=&Side==&Game.Player();
         FString Status=FString::Printf(TEXT("格挡 %d"),Side.Shield);
-        if (Side.Hero==EHero::King)
-        {
-            Status+=FString::Printf(TEXT("   运势 +%d"), !IsHuman && Live ? Side.Fortune()-Side.Wind*3 : Side.Fortune());
-            if (Side.Joker) Status+=TEXT("   Joker");
-            if (Side.Revived) Status+=TEXT("   已复活");
-            if (Side.Bombs>0) Status+=TEXT("   ×2");
-        }
-        else Status+=FString::Printf(TEXT("   解梦 %d/8"),Side.Dream);
+        Status+=TEXT("   ")+Side.Status(!IsHuman && Live,Pending);
         if (Side.Weak) Status+=TEXT("   虚弱");
-        Label(Status,X-55,127,18,Cream);
-        Rect(X+80,69,1,66,Copper);
-        Label(Spinning ? TEXT("?") : Text(IsHuman || Playing ? Side.Points : Side.Budget),X+138,87,42,Gold);
-        Label(IsHuman || Playing ? TEXT("剩余点数") : TEXT("本轮点数"),X+138,126,17,Cream);
+        Label(Status,X-55,111,18,Cream);
+        Rect(X+80,55,1,66,Copper);
+        Label(Spinning ? TEXT("?") : Text(IsHuman || Playing ? Side.Points : Side.Budget),X+138,73,42,Gold);
+        Label(IsHuman || Playing ? TEXT("剩余点数") : TEXT("本轮点数"),X+138,112,17,Cream);
     };
-    SidePanel(Game.Player, 226, TEXT("你"), Mint);
-    SidePanel(Game.Bot, 974, TEXT("对手"), Coral);
+    SidePanel(Game.Player(), 226, TEXT("你"), Mint);
+    SidePanel(Game.Bot(), 974, TEXT("对手"), Coral);
     Box(600, 102, 300, 96, Dark);
     Label(FString::Printf(TEXT("%02d    %s"), Game.Round+1, Name(Order[Game.Round])), 600, 83, 30, Gold);
     const FString Intent = Spinning ? FString(TEXT("抽取点数")) :
-        (Playing ? FString::Printf(TEXT("自动结算    %d / %d"), Game.Beat+1, Game.Count()) :
-            FString::Printf(TEXT("排牌中    ·    已排 %d 张"), Game.Player.Plan.Num()));
+        (Playing ? FString::Printf(TEXT("%s    %d / %d"), Game.bBotTurn?TEXT("对手出牌"):TEXT("你出牌"), Game.ActionNumber(), Game.ActionTotal()) :
+            FString::Printf(TEXT("排牌中    ·    已排 %d 张"), Game.Player().Plan.Num()));
     Label(Intent, 600, 124, 21, Cream);
 
-    if (Spinning || (Live && T < .86f))
+    if (Spinning || (Live && !ShowStage))
     {
         const auto Wheel = [&](const FWheel& W, float X, FLinearColor Tint)
         {
@@ -501,8 +655,8 @@ void ANoonHUD::DrawHUD()
                 }
             }
         };
-        Wheel(Game.Player.Wheel, 286, Mint);
-        Wheel(Game.Bot.Wheel, 914, Coral);
+        Wheel(Game.Player().Wheel, 286, Mint);
+        Wheel(Game.Bot().Wheel, 914, Coral);
         Label(TEXT("VS"), 600, 309, 56, Dark);
         Label(TEXT("VS"), 600, 306, 56, Cream);
         if (Spinning)
@@ -514,8 +668,8 @@ void ANoonHUD::DrawHUD()
             return;
         }
     }
-    const auto& P=Game.Player;
-    const auto& AI=Game.Bot;
+    const auto& P=Game.Player();
+    const auto& AI=Game.Bot();
     const FLinearColor Muted=Ink(TEXT("A99699")), Wood=Ink(TEXT("382939"));
     const auto ColorOf=[&](ECard Id)
     {
@@ -534,14 +688,17 @@ void ANoonHUD::DrawHUD()
         for (int32 I=0; I<N; ++I)
         {
             const auto& A=Actions[I];
-            const bool Active=Playing && Game.Beat==I;
+            const bool HumanRow=&Actions==&P.Plan;
+            const bool Active=Playing && Game.Beat==I && HumanRow!=Game.bBotTurn;
+            const bool Spent=Playing && (I<Game.Beat || (I==Game.Beat && HumanRow && Game.bBotTurn));
             const bool Hover=!Playing && FDrag::Hit(N,MouseX,MouseY)==I;
-            const auto Edge=A.Cancelled || (Playing && I<Game.Beat) || (!Playing && Drag.Source==I) ? Muted : ColorOf(A.Id);
+            const auto Edge=A.Cancelled || Spent || (!Playing && Drag.Source==I) ? Muted : ColorOf(A.Id);
             const float X=FDrag::Left+(I+.5f)*Pitch;
             Box(X,Y,Pitch-4,58,Active ? Cream : Edge);
             if (!Active) Box(X,Y,Pitch-7,55,Hover ? Ground : Wood);
             const auto Fore=Active ? Dark : Edge;
-            const FString State=A.Cancelled ? TEXT("无效") : !Playing && I<AI.Revealed ?
+            const FString State=A.Cancelled ? TEXT("无效") : !Playing && A.DrawLocked() ?
+                (A.Lucky ? TEXT("锁 · 好运") : TEXT("抽牌锁定")) : !Playing && I<AI.Revealed ?
                 (A.Lucky ? TEXT("锁 · 好运") : TEXT("锁定")) : A.Lucky ? TEXT("好运") : TEXT("");
             Label(Text(I+1)+TEXT("  ")+State,X,Y-12,15,Fore);
             Label(Spec(A.Id).Title,X,Y+10,FMath::Min(21.f,(Pitch-8)/5.f),Fore);
@@ -564,13 +721,14 @@ void ANoonHUD::DrawHUD()
             const FString Detail=A.Cancelled ? TEXT("已无效") : A.Lucky ? TEXT("好运") : TEXT("");
             Label(Detail + (Game.bApplied && Loss ? FString::Printf(TEXT("  生命 -%d"),Loss) : FString()),X,326,19,Gold);
         }
-        Label(TEXT("VS"),600,286,22,Gold);
-        Label(TEXT("自动结算中    /    同组先处理防御和效果，再结算攻击    /    Esc 返回首页"),600,644,21,Cream);
+        Label(Game.bBotTurn?TEXT("◀"):TEXT("▶"),600,286,22,Gold);
+        Label(TEXT("玩家先手    /    双方交替出牌    /    Esc 返回首页"),600,637,21,Cream);
+        DrawMist();
         return;
     }
 
     Row(P.Plan,471,TEXT("序列"),Gold);
-    if (P.Hero==EHero::Witch && P.Revealed>0 && T>=.86f)
+    if (P.Hero==EHero::Witch && P.Revealed>0 && ShowStage)
     {
         const int32 Visible=P.Revealed;
         Box(600,198,454,32,Dark);
@@ -586,10 +744,10 @@ void ANoonHUD::DrawHUD()
             if (Target) Rect(X-55,Y,110,2,Dark);
         }
     }
-    else if (P.Hero==EHero::King && P.Ultimate && T>=.86f)
+    else if (P.Hero==EHero::King && P.Ultimate && Game.WheelRemaining<=0)
     {
         Box(600,208,348,44,Dark);
-        Label(FString::Printf(TEXT("狂赌深渊    ·    获得 %s"),Spec(P.Reward).Title),600,208,21,Gold);
+        Label(FString::Printf(TEXT("狂赌深渊    ·    获得 %s"),Spec(P.Prize()).Title),600,208,21,Gold);
     }
 
     const auto ShowText=[&](ECard Id,float X,float Y,float FontHeight,float Leading,int32 Limit)
@@ -624,22 +782,24 @@ void ANoonHUD::DrawHUD()
     }
     if (!N) Label(TEXT("手牌已排完"),450,570,22,Cream);
     const bool CanUse=Game.Round==3 && !P.Ultimate;
-    const ECard Skill=P.Hero==EHero::King ? ECard::Abyss : ECard::Sleep;
+    const ECard Skill=P.Skill;
     const bool SkillHover=Over(1037,531,250,34);
     Box(1037,531,250,34,CanUse ? Mint : Dark);
     Label(FString(Spec(Skill).Title) + (CanUse ? TEXT(" · 免费") : P.Ultimate ? TEXT(" · 已用") : TEXT(" · 第四轮")),1037,530,18,CanUse ? Dark : Muted);
     Box(1037,566,250,31,Over(1037,566,250,31) ? Wood : Dark);
-    Label(TEXT("清空可撤回的牌"),1037,565,17,P.Plan.Num()<=AI.Revealed ? Muted : Cream);
+    Label(TEXT("清空可撤回的牌"),1037,565,17,P.Plan.Num()<=Game.KeepOnClear() ? Muted : Cream);
     Box(1037,609,250,45,Over(1037,609,250,45) ? Cream : Gold);
     Label(TEXT("开始战斗"),1037,608,24,Dark);
-    const FString Help=Drag.Active() ? TEXT("松开插入序列    /    拖回手牌区撤回    /    右键取消") :
-        TEXT("拖牌调序    /    悬停查看效果    /    右键撤回    /    燃绳耗尽自动开战    /    Esc 返回首页");
-    Label(Game.Notice.IsEmpty() ? Help : Game.Notice,600,652,19,Game.Notice.IsEmpty() ? Cream : Coral);
+    const bool DraggingDraw=Drag.Active() && P.Deck.IsValidIndex(Drag.Held) && HasDrawEffect(P.Deck[Drag.Held]);
+    const FString Help=DraggingDraw ? TEXT("抽牌卡放入后不能撤回或移动    /    右键取消") :
+        Drag.Active() ? TEXT("松开插入序列    /    拖回手牌区撤回    /    右键取消") :
+        TEXT("抽牌卡放入即锁定    /    拖牌调序    /    右键撤回    /    燃绳耗尽自动开战    /    Esc 返回首页");
+    Label(Game.Notice.IsEmpty() ? Help : Game.Notice,600,P.Prize()==ECard::None?652:642,19,Game.Notice.IsEmpty() ? Cream : Coral);
     ECard Detail=ECard::None;
     const int32 Arranged=FDrag::Hit(P.Plan.Num(),MouseX,MouseY);
     if (Hover!=INDEX_NONE) Detail=P.Deck[P.Hand[Hover]];
     if (Arranged!=INDEX_NONE) Detail=P.Plan[Arranged].Id;
-    if (SkillHover) Detail=Skill;
+    if (SkillHover && !P.Ultimate) Detail=Skill;
     if (Drag.Active() && P.Deck.IsValidIndex(Drag.Held))
     {
         const ECard Id=P.Deck[Drag.Held];
@@ -654,6 +814,11 @@ void ANoonHUD::DrawHUD()
         Box(600,314,414,188,Dark);
         Label(FString::Printf(TEXT("%s   ·   %s   ·   %d 点"),Spec(Detail).Title,Spec(Detail).Type,
             SkillHover ? 0 : P.Cost(Detail)),600,250,23,ColorOf(Detail));
-        ShowText(Detail,600,332,23,28,4);
+        const bool DrawCard=HasDrawEffect(Detail);
+        ShowText(Detail,600,DrawCard?320:332,23,28,4);
+        if(DrawCard)
+            Label(Arranged==INDEX_NONE ? TEXT("放入即锁定，不能撤回或移动") :
+                TEXT("抽牌卡已锁定，不能撤回或移动"),600,390,17,Gold);
     }
+    DrawMist();
 }
